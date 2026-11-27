@@ -5,7 +5,7 @@
  *
  * Used by `npm run sync` and by the daily /api/cron/sync route.
  */
-import type { PrismaClient, Prisma } from '@/generated/prisma/client';
+import { Prisma, type PrismaClient } from '../generated/prisma/client';
 
 const BASE = process.env.TMDB_BASE_URL ?? 'https://api.themoviedb.org/3';
 const IMG = process.env.TMDB_IMAGE_BASE ?? 'https://image.tmdb.org/t/p';
@@ -130,24 +130,23 @@ function seasonsOf(d: TvDetails): SeasonInfo[] {
 export async function loadSeason(prisma: PrismaClient, mediaId: number, tmdbId: number, seasonNumber: number) {
   const season = await tmdb<Season>(`/tv/${tmdbId}/season/${seasonNumber}`);
   const eps = season.episodes ?? [];
-  // One transaction per season keeps long anime seasons (100+ episodes) fast.
-  await prisma.$transaction(
-    eps.map((ep) => {
-      const fields = {
-        title: ep.name || `Episode ${ep.episode_number}`,
-        overview: ep.overview || null,
-        runtime: ep.runtime ?? null,
-        stillUrl: img(ep.still_path, 'w500'),
-        airDate: date(ep.air_date),
-      };
-      return prisma.episode.upsert({
-        where: { mediaId_seasonNumber_episodeNumber: { mediaId, seasonNumber, episodeNumber: ep.episode_number } },
-        update: fields,
-        create: { ...fields, mediaId, seasonNumber, episodeNumber: ep.episode_number },
-      });
-    })
-  );
-  return eps.length;
+  // One bulk insert-or-update per season: a single round trip, even for 100+ episode
+  // anime seasons on a database far away. Existing rows keep their id, so streams stay attached.
+  for (let i = 0; i < eps.length; i += 500) {
+    const rows = eps.slice(i, i + 500).map(
+      (ep) => Prisma.sql`(${mediaId}, ${seasonNumber}, ${ep.episode_number}, ${ep.name || `Episode ${ep.episode_number}`},
+        ${ep.overview || null}, ${ep.runtime ?? null}, ${img(ep.still_path, 'w500')}, ${date(ep.air_date)})`
+    );
+    await prisma.$executeRaw`
+      INSERT INTO "Episode" ("mediaId", "seasonNumber", "episodeNumber", "title", "overview", "runtime", "stillUrl", "airDate")
+      VALUES ${Prisma.join(rows)}
+      ON CONFLICT ("mediaId", "seasonNumber", "episodeNumber") DO UPDATE SET
+        "title" = EXCLUDED."title",
+        "overview" = EXCLUDED."overview",
+        "runtime" = COALESCE(EXCLUDED."runtime", "Episode"."runtime"),
+        "stillUrl" = EXCLUDED."stillUrl",
+        "airDate" = EXCLUDED."airDate"`;
+  }  return eps.length;
 }
 
 export interface SyncResult { movies: number; series: number; episodes: number; removed: number; failed: string[]; seconds: number }
