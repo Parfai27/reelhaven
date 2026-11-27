@@ -1,0 +1,109 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum MediaType {
+  MOVIE
+  SERIES
+}
+
+enum Quality {
+  UHD_4K
+  FHD_1080P
+  HD_720P
+  SD_480P
+}
+
+model Media {
+  id          Int       @id @default(autoincrement())
+  tmdbId      Int?
+  slug        String    @unique
+  title       String
+  type        MediaType
+  tagline     String?
+  overview    String?   @db.Text
+  releaseYear Int
+  runtime     Int?
+  rating      Float     @default(0)
+  posterUrl   String?
+  backdropUrl String?
+  trailerKey  String?
+  language    String    @default("English")
+  country     String    @default("United States")
+  genres      String[]
+  credit      String?
+  isFeatured  Boolean   @default(false)
+  isTrending  Boolean   @default(false)
+  isComplete  Boolean   @default(false)
+  newEpisodes Int       @default(0)
+  /// TMDB status: "Returning Series", "Ended", "Canceled", "In Production", "Released"…
+  status      String?
+  popularity  Float     @default(0)
+  releaseDate DateTime?
+  nextAirDate DateTime?
+  /// Legal streaming services for WATCH_REGION, from TMDB / JustWatch.
+  providers   Json?
+  providersLink String?
+  /// Every season of a series: [{ number, name, episodeCount, airDate, posterUrl }].
+  seasons     Json?
+  syncedAt    DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  episodes Episode[]
+  sources  MediaSource[]
+
+  @@unique([type, tmdbId])
+  @@index([popularity])
+  @@index([nextAirDate])
+  @@index([type, releaseYear])
+  @@index([language])
+  @@index([isTrending])
+  @@index([isFeatured])
+}
+
+model Episode {
+  id            Int       @id @default(autoincrement())
+  mediaId       Int
+  seasonNumber  Int
+  episodeNumber Int
+  title         String
+  overview      String?   @db.Text
+  runtime       Int?
+  stillUrl      String?
+  airDate       DateTime?
+  createdAt     DateTime  @default(now())
+
+  media   Media         @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  sources MediaSource[]
+
+  @@unique([mediaId, seasonNumber, episodeNumber])
+  @@index([airDate])
+}
+
+model MediaSource {
+  id           Int      @id @default(autoincrement())
+  mediaId      Int
+  episodeId    Int?
+  quality      Quality
+  /// Shown in the player's server switcher, e.g. "Main", "Backup".
+  server       String   @default("Main")
+  /// Lower plays first; the player falls back to the next server if one fails.
+  priority     Int      @default(0)
+  /// "file" = direct .m3u8/.mp4/.webm on storage you control; "youtube" = an official YouTube upload.
+  provider     String   @default("file")
+  streamUrl    String
+  subtitlesUrl String?
+  license      String   @default("CC BY 4.0")
+  createdAt    DateTime @default(now())
+
+  media   Media    @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  episode Episode? @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+
+  @@index([quality])
+}

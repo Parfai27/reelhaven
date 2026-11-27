@@ -1,26 +1,242 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/* Theme is chosen by the viewer: .dark or .light on <html>, set before paint. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root,
+.light {
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --surface-2: #e9edf3;
+  --line: #d9dfe8;
+  --ink: #0e1320;
+  --ink-soft: #3b4456;
+  --muted: #5d6677;
+  --accent: #2563eb;
+  --accent-ink: #ffffff;
+  --uhd: #047857;
+  --uhd-bg: #d1fae5;
+  --star: #b45309;
+  --heart: #e11d48;
+  --scrim: 244 246 249;
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #0b0e14;
+  --surface: #151a24;
+  --surface-2: #1d2330;
+  --line: #262e3d;
+  --ink: #e8ebf1;
+  --ink-soft: #c2c8d4;
+  --muted: #8b94a7;
+  --accent: #3b82f6;
+  --accent-ink: #ffffff;
+  --uhd: #34d399;
+  --uhd-bg: rgb(16 185 129 / 0.16);
+  --star: #fbbf24;
+  --heart: #f43f5e;
+  --scrim: 11 14 20;
+  color-scheme: dark;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-uhd: var(--uhd);
+  --color-uhd-bg: var(--uhd-bg);
+  --color-star: var(--star);
+  --color-heart: var(--heart);
+  --font-sans: var(--font-body);
+  --font-display: var(--font-display);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  background: var(--bg);
+  color: var(--ink);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-body), system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* Fades a backdrop image into the page colour, in either theme. */
+.scrim-bottom {
+  background: linear-gradient(
+    to top,
+    rgb(var(--scrim)) 0%,
+    rgb(var(--scrim) / 0.85) 28%,
+    rgb(var(--scrim) / 0.2) 65%,
+    rgb(var(--scrim) / 0) 100%
+  );
+}
+/* Phones have no side fade, so the text block needs a taller, more solid one. */
+@media (max-width: 767px) {
+  .scrim-bottom {
+    background: linear-gradient(
+      to top,
+      rgb(var(--scrim)) 0%,
+      rgb(var(--scrim) / 0.95) 50%,
+      rgb(var(--scrim) / 0.65) 72%,
+      rgb(var(--scrim) / 0.15) 100%
+    );
+  }
+}
+/* Small text laid over artwork. */
+.text-over-art {
+  text-shadow: 0 1px 2px rgb(var(--scrim) / 0.6), 0 0 18px rgb(var(--scrim) / 0.75);
+}
+/* Keeps the navbar readable while it floats over a banner image. */
+.scrim-top {
+  background: linear-gradient(to bottom, rgb(var(--scrim) / 0.88) 0%, rgb(var(--scrim) / 0.5) 60%, rgb(var(--scrim) / 0) 100%);
+}
+.scrim-left {
+  background: linear-gradient(
+    to right,
+    rgb(var(--scrim)) 0%,
+    rgb(var(--scrim) / 0.75) 35%,
+    rgb(var(--scrim) / 0) 75%
+  );
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.hero-rise > * {
+  animation: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.hero-rise > *:nth-child(2) { animation-delay: 0.08s; }
+.hero-rise > *:nth-child(3) { animation-delay: 0.16s; }
+.hero-rise > *:nth-child(4) { animation-delay: 0.24s; }
+
+@keyframes hero-progress {
+  from { width: 0%; }
+  to { width: 100%; }
+}
+
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+.skeleton {
+  background: linear-gradient(90deg, var(--surface-2) 25%, var(--line) 50%, var(--surface-2) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* ---------- video player ---------- */
+.player-video::cue {
+  font-size: var(--cue-size, 1em);
+  background: rgb(0 0 0 / 0.72);
+  color: #fff;
+  font-family: var(--font-body), system-ui, sans-serif;
+  line-height: 1.35;
+}
+.player-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  margin: 0;
+}
+.player-range:focus-visible {
+  outline: none;
+}
+.player-range::-webkit-slider-runnable-track {
+  height: 16px;
+  background: transparent;
+}
+.player-range::-moz-range-track {
+  height: 16px;
+  background: transparent;
+}
+.player-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  height: 14px;
+  width: 14px;
+  margin-top: 1px;
+  border-radius: 9999px;
+  background: #fff;
+  box-shadow: 0 0 0 4px rgb(59 130 246 / 0.35);
+  transform: scale(0);
+  transition: transform 0.15s;
+}
+.player-range::-moz-range-thumb {
+  height: 14px;
+  width: 14px;
+  border: 0;
+  border-radius: 9999px;
+  background: #fff;
+  transform: scale(0);
+  transition: transform 0.15s;
+}
+.group\/player:hover .player-range::-webkit-slider-thumb,
+.player-range:focus-visible::-webkit-slider-thumb {
+  transform: scale(1);
+}
+.group\/player:hover .player-range::-moz-range-thumb,
+.player-range:focus-visible::-moz-range-thumb {
+  transform: scale(1);
+}
+/* The volume slider draws its own filled track. */
+.player-volume::-webkit-slider-runnable-track {
+  height: 4px;
+  margin-top: 6px;
+  border-radius: 9999px;
+  background: linear-gradient(to right, #fff var(--fill, 100%), rgb(255 255 255 / 0.3) var(--fill, 100%));
+}
+.player-volume::-webkit-slider-thumb {
+  margin-top: -5px;
+  transform: scale(1);
+}
+.player-volume::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(to right, #fff var(--fill, 100%), rgb(255 255 255 / 0.3) var(--fill, 100%));
+}
+.player-volume::-moz-range-thumb {
+  transform: scale(1);
 }
