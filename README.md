@@ -2,6 +2,12 @@
 
 **What's on in film, TV and anime: trending titles, new episodes, air dates and trailers, plus a multi‑server player for films you have the rights to stream.**
 
+### 🔗 Live site: **[reelhaven-bice.vercel.app](https://reelhaven-bice.vercel.app)**
+
+[![Live site](https://img.shields.io/badge/live-reelhaven--bice.vercel.app-3B82F6?style=for-the-badge&logo=vercel&logoColor=white)](https://reelhaven-bice.vercel.app)
+![Next.js 16](https://img.shields.io/badge/Next.js-16-000?style=for-the-badge&logo=nextdotjs)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Neon-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
+
 Reelhaven is a streaming-catalogue website built with Next.js 16. It keeps an up‑to‑date catalogue of movies, series, anime and cartoons from TMDB, tracks new episodes and upcoming air dates, and plays open, public-domain or licensed films in a custom video player with multiple servers, quality and speed controls, and subtitles. No account is needed: My List, Continue watching and followed shows are saved in the viewer's browser.
 
 > **Content policy.** Reelhaven only streams video its operator owns or is licensed to show: public-domain films, Creative Commons work, licensed files, and official uploads by rights holders. Everything else is listed for discovery only (details, trailer, episodes, My List) with no Play button. The admin refuses links to web pages and third-party embed players.
@@ -226,7 +232,7 @@ vercel.json              Daily catalogue sync
 
 ## Deployment
 
-The site runs on **Vercel** with a hosted **PostgreSQL** database (Neon works well on the free tier).
+The site runs on **Vercel** with a hosted **PostgreSQL** database (Neon works well on the free tier). Production: **https://reelhaven-bice.vercel.app**, redeployed automatically on every push to `main`.
 
 1. Import the repository in Vercel, or run `vercel` from the project folder.
 2. Add a Postgres database (Vercel Marketplace → Neon) so `DATABASE_URL` is set.
