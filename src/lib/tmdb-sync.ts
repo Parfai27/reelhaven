@@ -151,6 +151,129 @@ export async function loadSeason(prisma: PrismaClient, mediaId: number, tmdbId: 
 
 export interface SyncResult { movies: number; series: number; episodes: number; removed: number; failed: string[]; seconds: number }
 
+/** Titles an admin locked, and the hand-written open films, keep their text and artwork. */
+type Existing = { id: number; credit: string | null; locked: boolean } | null;
+const protectedTitle = (e: Existing) => Boolean(e && (e.credit || e.locked));
+
+/** Creates or refreshes one movie from TMDB. Returns the catalogue id. */
+export async function upsertMovie(prisma: PrismaClient, id: number, opts: { trending?: boolean } = {}) {
+  const d = await tmdb<MovieDetails>(`/movie/${id}`, { append_to_response: 'videos,watch/providers' });
+  const released = date(d.release_date);
+  const year = released?.getUTCFullYear() ?? new Date().getUTCFullYear();
+  const { providers, link } = providersOf(d['watch/providers']);
+  const rating = d.vote_count && d.vote_count >= 20 ? Number((d.vote_average ?? 0).toFixed(1)) : 0;
+  const data = {
+    title: d.title,
+    tagline: d.tagline || null,
+    overview: d.overview || null,
+    releaseYear: year,
+    releaseDate: released,
+    runtime: d.runtime || null,
+    rating,
+    popularity: d.popularity ?? 0,
+    posterUrl: img(d.poster_path, 'w500'),
+    backdropUrl: img(d.backdrop_path, 'w1280'),
+    trailerKey: trailerOf(d.videos),
+    language: d.spoken_languages?.[0]?.english_name || d.original_language || 'English',
+    country: d.production_countries?.[0]?.name ?? 'United States',
+    genres: (d.genres ?? []).map((g) => g.name),
+    status: d.status ?? null,
+    providers: providers ?? undefined,
+    providersLink: link,
+    isTrending: Boolean(opts.trending),
+    syncedAt: new Date(),
+  };
+  const existing: Existing = await prisma.media.findUnique({
+    where: { type_tmdbId: { type: 'MOVIE', tmdbId: id } },
+    select: { id: true, credit: true, locked: true },
+  });
+  if (existing && protectedTitle(existing)) {
+    await prisma.media.update({
+      where: { id: existing.id },
+      data: {
+        popularity: data.popularity,
+        rating,
+        syncedAt: data.syncedAt,
+        // Open films (credit) take TMDB artwork; locked titles keep the admin's.
+        ...(existing.credit && !existing.locked && { posterUrl: data.posterUrl ?? undefined, backdropUrl: data.backdropUrl ?? undefined }),
+      },
+    });
+    return existing.id;
+  }
+  if (existing) {
+    await prisma.media.update({ where: { id: existing.id }, data });
+    return existing.id;
+  }
+  const created = await prisma.media.create({
+    data: { ...data, type: 'MOVIE', tmdbId: id, slug: await uniqueSlug(prisma, slugBase(d.title, year), id) },
+  });
+  return created.id;
+}
+
+export type SeriesResult = { mediaId: number; episodes: number } | { removed: number; reason: string };
+
+/** Creates or refreshes one series from TMDB, with the episodes of its current seasons. */
+export async function upsertSeries(prisma: PrismaClient, id: number, opts: { trending?: boolean } = {}): Promise<SeriesResult> {
+  const d = await tmdb<TvDetails>(`/tv/${id}`, { append_to_response: 'videos,watch/providers' });
+  const fits = (!d.type || ALLOWED_TV_TYPES.has(d.type)) && !(d.genres ?? []).some((g) => SKIP_TV_GENRE_NAMES.has(g.name));
+  if (!fits) {
+    const removed = await prisma.media.deleteMany({ where: { type: 'SERIES', tmdbId: id, credit: null, locked: false } });
+    return { removed: removed.count, reason: `${d.name} is ${d.type ?? 'a TV show'}, not a movie, series or animation.` };
+  }
+  const first = date(d.first_air_date);
+  const year = first?.getUTCFullYear() ?? new Date().getUTCFullYear();
+  const { providers, link } = providersOf(d['watch/providers']);
+  const rating = d.vote_count && d.vote_count >= 20 ? Number((d.vote_average ?? 0).toFixed(1)) : 0;
+  // Schedule data always refreshes, even for locked titles.
+  const live = {
+    popularity: d.popularity ?? 0,
+    rating,
+    status: d.status ?? null,
+    isComplete: d.status === 'Ended' || d.status === 'Canceled',
+    nextAirDate: date(d.next_episode_to_air?.air_date),
+    seasons: seasonsOf(d) as unknown as Prisma.InputJsonValue,
+    syncedAt: new Date(),
+  };
+  const data = {
+    ...live,
+    title: d.name,
+    tagline: d.tagline || null,
+    overview: d.overview || null,
+    releaseYear: year,
+    releaseDate: first,
+    runtime: d.episode_run_time?.[0] ?? null,
+    posterUrl: img(d.poster_path, 'w500'),
+    backdropUrl: img(d.backdrop_path, 'w1280'),
+    trailerKey: trailerOf(d.videos),
+    language: d.spoken_languages?.[0]?.english_name || d.original_language || 'English',
+    country: d.production_countries?.[0]?.name ?? d.origin_country?.[0] ?? 'United States',
+    genres: (d.genres ?? []).map((g) => g.name),
+    providers: providers ?? undefined,
+    providersLink: link,
+    isTrending: Boolean(opts.trending),
+  };
+
+  const existing: Existing = await prisma.media.findUnique({
+    where: { type_tmdbId: { type: 'SERIES', tmdbId: id } },
+    select: { id: true, credit: true, locked: true },
+  });
+  const media = existing
+    ? await prisma.media.update({ where: { id: existing.id }, data: protectedTitle(existing) ? live : data })
+    : await prisma.media.create({ data: { ...data, type: 'SERIES', tmdbId: id, slug: await uniqueSlug(prisma, slugBase(d.name, year), id) } });
+
+  // Episodes of the latest aired season and the upcoming one: enough for Latest, Schedule and the episode list.
+  const seasons = new Set<number>();
+  if (d.last_episode_to_air?.season_number) seasons.add(d.last_episode_to_air.season_number);
+  if (d.next_episode_to_air?.season_number) seasons.add(d.next_episode_to_air.season_number);
+  let episodes = 0;
+  for (const s of seasons) episodes += await loadSeason(prisma, media.id, id, s);
+
+  const weekAgo = new Date(Date.now() - 7 * 864e5);
+  const fresh = await prisma.episode.count({ where: { mediaId: media.id, airDate: { gte: weekAgo, lte: new Date() } } });
+  await prisma.media.update({ where: { id: media.id }, data: { newEpisodes: fresh } });
+  return { mediaId: media.id, episodes };
+}
+
 export async function syncCatalog(prisma: PrismaClient, log: (msg: string) => void = () => {}): Promise<SyncResult> {
   const started = Date.now();
   const failed: string[] = [];
@@ -168,53 +291,17 @@ export async function syncCatalog(prisma: PrismaClient, log: (msg: string) => vo
   (await listIds(['/discover/tv?with_genres=16&with_original_language=ja&sort_by=popularity.desc', '/discover/tv?with_genres=16&without_original_language=ja&sort_by=popularity.desc'], 2, true)).forEach((id) => tvIds.add(id));
   (await listIds(['/discover/movie?with_genres=16&sort_by=popularity.desc'], 2, false)).forEach((id) => movieIds.add(id));
 
-  // Also re-check every series already in the catalogue: followed shows stay current, and shows that no longer fit are removed.
-  const running = await prisma.media.findMany({
-    where: { type: 'SERIES', tmdbId: { not: null }, credit: null },
-    select: { tmdbId: true },
-  });
-  running.forEach((r) => r.tmdbId && tvIds.add(r.tmdbId));
+  // Re-check every series already in the catalogue: followed shows stay current, and shows that no longer fit are removed.
+  const known = await prisma.media.findMany({ where: { type: 'SERIES', tmdbId: { not: null }, credit: null }, select: { tmdbId: true } });
+  known.forEach((r) => r.tmdbId && tvIds.add(r.tmdbId));
 
-  // Trending is recalculated each run; hand-picked titles (with a credit line) keep their flag.
-  await prisma.media.updateMany({ where: { credit: null }, data: { isTrending: false } });
+  // Trending is recalculated each run; hand-picked and locked titles keep their flag.
+  await prisma.media.updateMany({ where: { credit: null, locked: false }, data: { isTrending: false } });
 
   log(`Syncing ${movieIds.size} movies…`);
   await pool([...movieIds], 8, async (id) => {
     try {
-      const d = await tmdb<MovieDetails>(`/movie/${id}`, { append_to_response: 'videos,watch/providers' });
-      const released = date(d.release_date);
-      const year = released?.getUTCFullYear() ?? new Date().getUTCFullYear();
-      const { providers, link } = providersOf(d['watch/providers']);
-      const data = {
-        title: d.title,
-        tagline: d.tagline || null,
-        overview: d.overview || null,
-        releaseYear: year,
-        releaseDate: released,
-        runtime: d.runtime || null,
-        rating: d.vote_count && d.vote_count >= 20 ? Number((d.vote_average ?? 0).toFixed(1)) : 0,
-        popularity: d.popularity ?? 0,
-        posterUrl: img(d.poster_path, 'w500'),
-        backdropUrl: img(d.backdrop_path, 'w1280'),
-        trailerKey: trailerOf(d.videos),
-        language: d.spoken_languages?.[0]?.english_name || d.original_language || 'English',
-        country: d.production_countries?.[0]?.name ?? 'United States',
-        genres: (d.genres ?? []).map((g) => g.name),
-        status: d.status ?? null,
-        providers: providers ?? undefined,
-        providersLink: link,
-        isTrending: trendingMovies.has(id),
-        syncedAt: new Date(),
-      };
-      const existing = await prisma.media.findUnique({ where: { type_tmdbId: { type: 'MOVIE', tmdbId: id } }, select: { id: true, credit: true } });
-      if (existing?.credit) {
-        // Hand-written open films: refresh artwork and ratings only.
-        await prisma.media.update({ where: { id: existing.id }, data: { popularity: data.popularity, rating: data.rating, posterUrl: data.posterUrl ?? undefined, backdropUrl: data.backdropUrl ?? undefined, syncedAt: data.syncedAt } });
-      } else if (existing) {
-        await prisma.media.update({ where: { id: existing.id }, data });
-      } else {
-        await prisma.media.create({ data: { ...data, type: 'MOVIE', tmdbId: id, slug: await uniqueSlug(prisma, slugBase(d.title, year), id) } });
-      }
+      await upsertMovie(prisma, id, { trending: trendingMovies.has(id) });
     } catch (e) {
       failed.push(`movie ${id}: ${(e as Error).message}`);
     }
@@ -223,61 +310,64 @@ export async function syncCatalog(prisma: PrismaClient, log: (msg: string) => vo
   log(`Syncing ${tvIds.size} series…`);
   await pool([...tvIds], 6, async (id) => {
     try {
-      const d = await tmdb<TvDetails>(`/tv/${id}`, { append_to_response: 'videos,watch/providers' });
-      const fits =
-        (!d.type || ALLOWED_TV_TYPES.has(d.type)) && !(d.genres ?? []).some((g) => SKIP_TV_GENRE_NAMES.has(g.name));
-      if (!fits) {
-        const removed = await prisma.media.deleteMany({ where: { type: 'SERIES', tmdbId: id, credit: null } });
-        removedShows += removed.count;
-        return;
-      }
-      const first = date(d.first_air_date);
-      const year = first?.getUTCFullYear() ?? new Date().getUTCFullYear();
-      const { providers, link } = providersOf(d['watch/providers']);
-      const data = {
-        title: d.name,
-        tagline: d.tagline || null,
-        overview: d.overview || null,
-        releaseYear: year,
-        releaseDate: first,
-        runtime: d.episode_run_time?.[0] ?? null,
-        rating: d.vote_count && d.vote_count >= 20 ? Number((d.vote_average ?? 0).toFixed(1)) : 0,
-        popularity: d.popularity ?? 0,
-        posterUrl: img(d.poster_path, 'w500'),
-        backdropUrl: img(d.backdrop_path, 'w1280'),
-        trailerKey: trailerOf(d.videos),
-        language: d.spoken_languages?.[0]?.english_name || d.original_language || 'English',
-        country: d.production_countries?.[0]?.name ?? d.origin_country?.[0] ?? 'United States',
-        genres: (d.genres ?? []).map((g) => g.name),
-        status: d.status ?? null,
-        isComplete: d.status === 'Ended' || d.status === 'Canceled',
-        nextAirDate: date(d.next_episode_to_air?.air_date),
-        seasons: seasonsOf(d) as unknown as Prisma.InputJsonValue,
-        providers: providers ?? undefined,
-        providersLink: link,
-        isTrending: trendingTv.has(id),
-        syncedAt: new Date(),
-      };
-
-      const existing = await prisma.media.findUnique({ where: { type_tmdbId: { type: 'SERIES', tmdbId: id } }, select: { id: true, credit: true } });
-      const media = existing
-        ? await prisma.media.update({ where: { id: existing.id }, data: existing.credit ? { popularity: data.popularity, rating: data.rating, syncedAt: data.syncedAt } : data })
-        : await prisma.media.create({ data: { ...data, type: 'SERIES', tmdbId: id, slug: await uniqueSlug(prisma, slugBase(d.name, year), id) } });
-
-      // Episodes of the latest aired season and the upcoming one: enough for Latest, Schedule and the episode list.
-      const seasons = new Set<number>();
-      if (d.last_episode_to_air?.season_number) seasons.add(d.last_episode_to_air.season_number);
-      if (d.next_episode_to_air?.season_number) seasons.add(d.next_episode_to_air.season_number);
-
-      for (const s of seasons) episodes += await loadSeason(prisma, media.id, id, s);
-
-      const weekAgo = new Date(Date.now() - 7 * 864e5);
-      const fresh = await prisma.episode.count({ where: { mediaId: media.id, airDate: { gte: weekAgo, lte: new Date() } } });
-      await prisma.media.update({ where: { id: media.id }, data: { newEpisodes: fresh } });
+      const r = await upsertSeries(prisma, id, { trending: trendingTv.has(id) });
+      if ('removed' in r) removedShows += r.removed;
+      else episodes += r.episodes;
     } catch (e) {
       failed.push(`tv ${id}: ${(e as Error).message}`);
     }
   });
 
   return { movies: movieIds.size, series: tvIds.size - removedShows, episodes, removed: removedShows, failed, seconds: Math.round((Date.now() - started) / 1000) };
+}
+
+/** Runs the sync and records it in the dashboard's history. */
+export async function runSync(prisma: PrismaClient, trigger: 'admin' | 'cron' | 'cli', log?: (msg: string) => void) {
+  const run = await prisma.syncRun.create({ data: { trigger } });
+  try {
+    const r = await syncCatalog(prisma, log);
+    await prisma.syncRun.update({
+      where: { id: run.id },
+      data: {
+        finishedAt: new Date(),
+        ok: r.failed.length === 0,
+        movies: r.movies,
+        series: r.series,
+        episodes: r.episodes,
+        removed: r.removed,
+        failed: r.failed.length,
+        message: r.failed.slice(0, 20).join('\n') || null,
+      },
+    });
+    return r;
+  } catch (e) {
+    await prisma.syncRun.update({ where: { id: run.id }, data: { finishedAt: new Date(), ok: false, message: (e as Error).message } });
+    throw e;
+  }
+}
+
+export interface TmdbSearchResult {
+  tmdbId: number;
+  type: 'MOVIE' | 'SERIES';
+  title: string;
+  year: number | null;
+  posterUrl: string | null;
+  overview: string;
+}
+
+/** Search TMDB for movies and series to import. */
+export async function searchTmdb(query: string): Promise<TmdbSearchResult[]> {
+  type Hit = { id: number; media_type: string; title?: string; name?: string; release_date?: string; first_air_date?: string; poster_path?: string | null; overview?: string; adult?: boolean };
+  const { results } = await tmdb<{ results: Hit[] }>('/search/multi', { query, include_adult: 'false' });
+  return results
+    .filter((r) => (r.media_type === 'movie' || r.media_type === 'tv') && !r.adult)
+    .slice(0, 12)
+    .map((r) => ({
+      tmdbId: r.id,
+      type: r.media_type === 'movie' ? 'MOVIE' : 'SERIES',
+      title: r.title ?? r.name ?? 'Untitled',
+      year: Number((r.release_date ?? r.first_air_date ?? '').slice(0, 4)) || null,
+      posterUrl: img(r.poster_path, 'w185'),
+      overview: r.overview ?? '',
+    }));
 }

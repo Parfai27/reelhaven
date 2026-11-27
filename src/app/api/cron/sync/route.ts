@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/prisma';
-import { syncCatalog } from '@/lib/tmdb-sync';
+import { runSync } from '@/lib/tmdb-sync';
 
 export const maxDuration = 300;
 
@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
   if (!secret || req.headers.get('authorization') !== `Bearer ${secret}`) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  const result = await syncCatalog(prisma);
+  const result = await runSync(prisma, 'cron');
   revalidatePath('/', 'layout');
   return NextResponse.json(result);
 }

@@ -7,6 +7,7 @@
 [![Live site](https://img.shields.io/badge/live-reelhaven--bice.vercel.app-3B82F6?style=for-the-badge&logo=vercel&logoColor=white)](https://reelhaven-bice.vercel.app)
 ![Next.js 16](https://img.shields.io/badge/Next.js-16-000?style=for-the-badge&logo=nextdotjs)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Neon-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
+[![MIT License](https://img.shields.io/badge/license-MIT-10B981?style=for-the-badge)](LICENSE)
 
 Reelhaven is a streaming-catalogue website built with Next.js 16. It keeps an up‑to‑date catalogue of movies, series, anime and cartoons from TMDB, tracks new episodes and upcoming air dates, and plays open, public-domain or licensed films in a custom video player with multiple servers, quality and speed controls, and subtitles. No account is needed: My List, Continue watching and followed shows are saved in the viewer's browser.
 
@@ -121,7 +122,7 @@ npm run dev          # http://localhost:3000
 | Variable | Required | Purpose |
 |---|---|---|
 | `DATABASE_URL` | Yes | PostgreSQL connection string |
-| `ADMIN_SECRET` | Yes | Key for signing in to `/admin` (16+ characters) |
+| `ADMIN_SECRET` | Yes | Signs admin sessions, and is the first admin password until you set one in the dashboard (12+ characters) |
 | `TMDB_API_KEY` | For sync | TMDB v3 API key or v4 read token ([get one free](https://www.themoviedb.org/settings/api)) |
 | `CRON_SECRET` | In production | Protects `/api/cron/sync`; Vercel sends it automatically to cron jobs |
 | `WATCH_REGION` | No | Two-letter region used for TMDB lists (default `US`) |
@@ -203,14 +204,22 @@ Volume, speed and subtitle size are remembered per browser. YouTube servers use 
 
 ## Admin
 
-Sign in at `/admin` with `ADMIN_SECRET`. From there you can:
+Open **`/admin`** and sign in. Until you set a password in the dashboard, the password is `ADMIN_SECRET` from the environment (12+ characters). Change it anytime in **Settings**.
 
-- add titles (with an optional first stream);
-- manage each title's **Streams**: add, reorder and remove servers;
-- mark titles as **Featured** or **Trending**, or delete them.
+| Section | What you can do |
+|---|---|
+| **Overview** | Totals for titles, anime, episodes and servers; alerts for failing servers, a stale sync or a weak password; recent titles and activity; quick actions |
+| **Titles** | Search, filter (type, anime/cartoon, has servers, banner, trending, locked, missing poster), sort and page through everything; pin, trend or lock in one click; bulk actions on many titles |
+| **Add title** | **Import from TMDB** in one click (poster, story, trailer, seasons and episodes), or enter a title by hand |
+| **Title editor** | Edit every field with live image previews, pin to the banner, mark trending, **lock your edits** so the sync keeps them, refresh from TMDB, see which seasons are saved, delete |
+| **Servers** (per title) | Add servers (direct `.m3u8`/`.mp4`/`.webm` or official YouTube), pick the episode for series, reorder, rename, change licence, remove, and **health-check** each one |
+| **Servers** (all) | Every server on the site with working / failing / not checked filters and *Check all*. File servers are checked from your browser, exactly as viewers load them; YouTube links are checked on the server |
+| **Home banner** | See and change what's pinned; the rest fills itself with popular recent titles |
+| **Catalogue sync** | Run the TMDB sync now and see the history of every run (dashboard, daily schedule or command line) |
+| **Activity** | A searchable log of everything done in the dashboard, including sign-ins and failed attempts |
+| **Settings** | Change password (with a strength meter), sign out on every device, and check database, TMDB, cron and address settings |
 
-The session is an `httpOnly`, `SameSite=Strict` cookie that lasts 8 hours.
-
+Security: sessions are signed, `httpOnly`, `SameSite=Strict` cookies (12 hours, or 30 days with *Keep me signed in*). Passwords are stored as scrypt hashes. After 5 wrong passwords, sign-in pauses for a minute, then longer. Changing the password signs every other device out.
 ## Project structure
 
 ```
@@ -245,7 +254,7 @@ The site runs on **Vercel** with a hosted **PostgreSQL** database (Neon works we
 - Film and TV data and images: [TMDB](https://www.themoviedb.org). This product uses the TMDB API but is not endorsed or certified by TMDB.
 - Open movies: © Blender Foundation, [studio.blender.org](https://studio.blender.org), licensed CC BY.
 - Backup copies of the open films: [Internet Archive](https://archive.org).
-- The code is © its author. No open-source licence has been chosen yet.
+- Code licensed under the [MIT License](LICENSE). The licence covers the code only: film data, artwork and videos keep their own licences and terms.
 
 ## Roadmap
 

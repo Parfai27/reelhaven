@@ -69,6 +69,7 @@ function DesktopLinks() {
 }
 
 export function Navbar() {
+  const pathname = usePathname();
   const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
@@ -78,6 +79,8 @@ export function Navbar() {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
+  // The admin dashboard has its own navigation.
+  if (pathname.startsWith('/admin')) return null;
 
   return (
     <>

@@ -45,8 +45,15 @@ async function cards(args: Omit<Prisma.MediaFindManyArgs, 'select'>) {
 export async function getHome() {
   await connection();
   const now = new Date();
-  const [featured, trendingMovies, trendingSeries, anime, cartoons, inCinemas, comingSoon, latest, all] = await Promise.all([
-    // Banner slideshow: the most popular recent releases, plus series with episodes out this week.
+  const [pinned, autoBanner, trendingMovies, trendingSeries, anime, cartoons, inCinemas, comingSoon, latest, all] = await Promise.all([
+    // Banner: titles an admin pinned come first…
+    prisma.media.findMany({
+      where: { isFeatured: true, backdropUrl: { not: null } },
+      orderBy: { updatedAt: 'desc' },
+      take: 8,
+      include: { sources: { select: { quality: true } } },
+    }),
+    // …then the most popular recent releases, plus series with episodes out this week.
     prisma.media.findMany({
       where: {
         backdropUrl: { not: null },
@@ -91,6 +98,7 @@ export async function getHome() {
     }))
   );
 
+  const featured = [...pinned, ...autoBanner.filter((m) => !pinned.some((p) => p.id === m.id))].slice(0, 8);
   return { featured, trendingMovies, trendingSeries, anime, cartoons, inCinemas, comingSoon, latest, genreRows };
 }
 

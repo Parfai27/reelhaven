@@ -37,7 +37,10 @@ model Media {
   country     String    @default("United States")
   genres      String[]
   credit      String?
+  /// Pinned to the home banner by an admin.
   isFeatured  Boolean   @default(false)
+  /// Admin edits are kept: the TMDB sync won't overwrite this title's text and artwork.
+  locked      Boolean   @default(false)
   isTrending  Boolean   @default(false)
   isComplete  Boolean   @default(false)
   newEpisodes Int       @default(0)
@@ -100,10 +103,48 @@ model MediaSource {
   streamUrl    String
   subtitlesUrl String?
   license      String   @default("CC BY 4.0")
+  /// Result of the last health check: "ok" or "error".
+  lastStatus   String?
+  lastError    String?
+  lastCheckedAt DateTime?
   createdAt    DateTime @default(now())
 
   media   Media    @relation(fields: [mediaId], references: [id], onDelete: Cascade)
   episode Episode? @relation(fields: [episodeId], references: [id], onDelete: Cascade)
 
   @@index([quality])
+}
+
+/// One run of the TMDB catalogue sync (manual or scheduled).
+model SyncRun {
+  id         Int       @id @default(autoincrement())
+  trigger    String // "admin" | "cron" | "cli"
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  ok         Boolean   @default(false)
+  movies     Int       @default(0)
+  series     Int       @default(0)
+  episodes   Int       @default(0)
+  removed    Int       @default(0)
+  failed     Int       @default(0)
+  message    String?   @db.Text
+
+  @@index([startedAt])
+}
+
+/// What admins did, for the activity log.
+model AdminLog {
+  id        Int      @id @default(autoincrement())
+  action    String
+  detail    String?  @db.Text
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+/// Small key/value store for settings changed from the dashboard (e.g. the admin password hash).
+model Setting {
+  key       String   @id
+  value     String   @db.Text
+  updatedAt DateTime @updatedAt
 }

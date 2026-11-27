@@ -1,227 +1,426 @@
 'use server';
 
-import { createHash, timingSafeEqual } from 'node:crypto';
-import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { slugify } from '@/lib/format';
 import { youTubeId } from '@/lib/youtube';
+import {
+  MIN_PASSWORD,
+  bumpEpoch,
+  clearFailures,
+  clientKey,
+  endSession,
+  isAdmin,
+  lockedFor,
+  logActivity,
+  recordFailure,
+  requireAdmin,
+  setPassword,
+  startSession,
+  verifyPassword,
+} from '@/lib/admin/auth';
+import { checkMany, checkSource } from '@/lib/admin/health';
+import { runSync, searchTmdb, upsertMovie, upsertSeries, type TmdbSearchResult } from '@/lib/tmdb-sync';
 
-const COOKIE = 'rh_admin';
+export type FormState = { ok?: boolean; message?: string } | null;
 
-function digest(s: string) {
-  return createHash('sha256').update(s).digest();
-}
+const done = (message: string): FormState => ({ ok: true, message });
+const fail = (message: string): FormState => ({ ok: false, message });
+const refresh = () => revalidatePath('/', 'layout');
 
-export async function isAdmin() {
-  const secret = process.env.ADMIN_SECRET;
-  if (!secret || secret.length < 16) return false;
-  const token = (await cookies()).get(COOKIE)?.value;
-  return Boolean(token) && timingSafeEqual(digest(token!), digest(secret));
-}
+/* ========== sign in / out ========== */
 
-async function requireAdmin() {
-  if (!(await isAdmin())) redirect('/admin');
-}
-
-export async function signIn(_prev: string | null, form: FormData): Promise<string | null> {
-  const secret = process.env.ADMIN_SECRET;
-  const given = String(form.get('secret') ?? '');
-  if (!secret || secret.length < 16) return 'Set ADMIN_SECRET in .env (16+ characters) first.';
-  if (!timingSafeEqual(digest(given), digest(secret))) return 'That key is not correct.';
-  (await cookies()).set(COOKIE, given, {
-    httpOnly: true,
-    sameSite: 'strict',
-    secure: process.env.NODE_ENV === 'production',
-    path: '/',
-    maxAge: 60 * 60 * 8,
-  });
+export async function signIn(_prev: FormState, form: FormData): Promise<FormState> {
+  const key = await clientKey();
+  const wait = lockedFor(key);
+  if (wait) return fail(`Too many wrong passwords. Try again in ${wait} seconds.`);
+  const pw = String(form.get('password') ?? '');
+  if (!(await verifyPassword(pw))) {
+    recordFailure(key);
+    await logActivity('Failed sign-in', `From ${key}`);
+    return fail('That password isn’t correct.');
+  }
+  clearFailures(key);
+  await startSession(form.get('remember') === 'on');
+  await logActivity('Signed in', `From ${key}`);
   redirect('/admin');
 }
 
 export async function signOut() {
-  (await cookies()).delete(COOKIE);
-  redirect('/admin');
+  await endSession();
+  redirect('/admin/login');
 }
 
-/** Empty form fields are dropped before parsing, so optional links arrive as undefined. */
-const blankToUndefined = (v: unknown) => (typeof v === 'string' && v.trim() === '' ? undefined : v);
-const optionalUrl = z.preprocess(blankToUndefined, z.string().trim().url('Use a full https:// link.').optional());
+export async function signOutEverywhere() {
+  await requireAdmin();
+  await bumpEpoch();
+  await logActivity('Signed out all sessions');
+  redirect('/admin/login');
+}
 
-/**
- * A direct video file or HLS playlist on storage you control (R2, Bunny, S3, Mux…).
- * Web pages and embedded third-party players are not accepted.
- */
-const streamUrl = z
+export async function changePassword(_prev: FormState, form: FormData): Promise<FormState> {
+  await requireAdmin();
+  const current = String(form.get('current') ?? '');
+  const next = String(form.get('next') ?? '');
+  const confirm = String(form.get('confirm') ?? '');
+  if (!(await verifyPassword(current))) return fail('Your current password isn’t correct.');
+  if (next.length < MIN_PASSWORD) return fail(`Use at least ${MIN_PASSWORD} characters.`);
+  if (next !== confirm) return fail('The new passwords don’t match.');
+  if (next === current) return fail('Choose a password different from the current one.');
+  await setPassword(next);
+  await startSession(false);
+  await logActivity('Changed admin password');
+  return done('Password changed. Other devices have been signed out.');
+}
+
+/* ========== titles ========== */
+
+export async function searchTmdbAction(
+  query: string
+): Promise<{ results: (TmdbSearchResult & { inCatalog: number | null })[]; error?: string }> {
+  if (!(await isAdmin())) return { results: [], error: 'Sign in again.' };
+  if (!process.env.TMDB_API_KEY) return { results: [], error: 'Add TMDB_API_KEY to use search.' };
+  const q = query.trim();
+  if (q.length < 2) return { results: [] };
+  try {
+    const results = await searchTmdb(q);
+    const known = results.length
+      ? await prisma.media.findMany({
+          where: { OR: results.map((r) => ({ type: r.type, tmdbId: r.tmdbId })) },
+          select: { id: true, type: true, tmdbId: true },
+        })
+      : [];
+    return {
+      results: results.map((r) => ({
+        ...r,
+        inCatalog: known.find((k) => k.type === r.type && k.tmdbId === r.tmdbId)?.id ?? null,
+      })),
+    };
+  } catch (e) {
+    return { results: [], error: (e as Error).message };
+  }
+}
+
+export async function importFromTmdb(type: 'MOVIE' | 'SERIES', tmdbId: number): Promise<{ id?: number; error?: string }> {
+  if (!(await isAdmin())) return { error: 'Sign in again.' };
+  try {
+    if (type === 'MOVIE') {
+      const id = await upsertMovie(prisma, tmdbId);
+      const m = await prisma.media.findUnique({ where: { id }, select: { title: true } });
+      await logActivity('Imported title from TMDB', m?.title);
+      refresh();
+      return { id };
+    }
+    const r = await upsertSeries(prisma, tmdbId);
+    if ('removed' in r) return { error: r.reason };
+    const m = await prisma.media.findUnique({ where: { id: r.mediaId }, select: { title: true } });
+    await logActivity('Imported title from TMDB', `${m?.title} (${r.episodes} episodes)`);
+    refresh();
+    return { id: r.mediaId };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+const blank = (v: unknown) => (typeof v === 'string' && v.trim() === '' ? undefined : v);
+const optionalUrl = z.preprocess(blank, z.string().trim().url('Use a full https:// link.').optional());
+const optionalText = (max: number) => z.preprocess(blank, z.string().trim().max(max).optional());
+
+const TitleFields = z.object({
+  title: z.string().trim().min(1, 'Add a title.').max(200),
+  type: z.enum(['MOVIE', 'SERIES']),
+  releaseYear: z.coerce.number().int().min(1880, 'Check the year.').max(2100, 'Check the year.'),
+  runtime: z.preprocess(blank, z.coerce.number().int().min(0).max(1000).optional()),
+  tagline: optionalText(200),
+  overview: optionalText(5000),
+  genres: z.string().trim().max(300).default(''),
+  language: z.string().trim().min(1, 'Add a language.').max(60),
+  country: z.string().trim().min(1, 'Add a country.').max(60),
+  posterUrl: optionalUrl,
+  backdropUrl: optionalUrl,
+  trailerKey: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() ? youTubeId(v.trim()) ?? v.trim() : undefined),
+    z.string().max(20, 'Paste a YouTube link or video id.').optional()
+  ),
+  credit: optionalText(300),
+  status: optionalText(40),
+});
+
+function titleData(d: z.infer<typeof TitleFields>) {
+  return {
+    title: d.title,
+    releaseYear: d.releaseYear,
+    runtime: d.runtime ?? null,
+    tagline: d.tagline ?? null,
+    overview: d.overview ?? null,
+    genres: d.genres.split(',').map((g) => g.trim()).filter(Boolean),
+    language: d.language,
+    country: d.country,
+    posterUrl: d.posterUrl ?? null,
+    backdropUrl: d.backdropUrl ?? null,
+    trailerKey: d.trailerKey ?? null,
+    credit: d.credit ?? null,
+    status: d.status ?? null,
+  };
+}
+
+export async function createTitle(_prev: FormState, form: FormData): Promise<FormState> {
+  await requireAdmin();
+  const parsed = TitleFields.safeParse(Object.fromEntries(form));
+  if (!parsed.success) return fail(parsed.error.issues.map((i) => i.message).join(' '));
+  const d = parsed.data;
+  let slug = slugify(d.title, d.releaseYear);
+  if (await prisma.media.findUnique({ where: { slug } })) slug = `${slug}-${Date.now().toString(36)}`;
+  const media = await prisma.media.create({ data: { ...titleData(d), type: d.type, slug, locked: true } });
+  await logActivity('Created title', d.title);
+  refresh();
+  redirect(`/admin/titles/${media.id}?created=1`);
+}
+
+export async function updateTitle(_prev: FormState, form: FormData): Promise<FormState> {
+  await requireAdmin();
+  const id = Number(form.get('id'));
+  const parsed = TitleFields.safeParse(Object.fromEntries(form));
+  if (!parsed.success) return fail(parsed.error.issues.map((i) => i.message).join(' '));
+  const media = await prisma.media.findUnique({ where: { id }, select: { id: true } });
+  if (!media) return fail('That title no longer exists.');
+  await prisma.media.update({
+    where: { id },
+    data: {
+      ...titleData(parsed.data),
+      locked: form.get('locked') === 'on',
+      isFeatured: form.get('isFeatured') === 'on',
+      isTrending: form.get('isTrending') === 'on',
+    },
+  });
+  await logActivity('Edited title', parsed.data.title);
+  refresh();
+  return done('Saved.');
+}
+
+export async function refreshFromTmdb(id: number): Promise<FormState> {
+  await requireAdmin();
+  const m = await prisma.media.findUnique({ where: { id }, select: { tmdbId: true, type: true, title: true, locked: true } });
+  if (!m?.tmdbId) return fail('This title isn’t linked to TMDB.');
+  try {
+    // A manual refresh is meant to overwrite text and artwork, so unlock first.
+    if (m.locked) await prisma.media.update({ where: { id }, data: { locked: false } });
+    if (m.type === 'MOVIE') await upsertMovie(prisma, m.tmdbId);
+    else {
+      const r = await upsertSeries(prisma, m.tmdbId);
+      if ('removed' in r) return fail(r.reason);
+    }
+    await logActivity('Refreshed from TMDB', m.title);
+    refresh();
+    return done('Updated from TMDB.');
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+}
+
+export async function setFlag(id: number, flag: 'isFeatured' | 'isTrending' | 'locked', value: boolean) {
+  await requireAdmin();
+  const m = await prisma.media.update({ where: { id }, data: { [flag]: value }, select: { title: true } });
+  const label = {
+    isFeatured: value ? 'Pinned to banner' : 'Unpinned from banner',
+    isTrending: value ? 'Marked trending' : 'Unmarked trending',
+    locked: value ? 'Locked edits' : 'Unlocked edits',
+  }[flag];
+  await logActivity(label, m.title);
+  refresh();
+}
+
+export async function deleteTitle(id: number) {
+  await requireAdmin();
+  const m = await prisma.media.delete({ where: { id }, select: { title: true } }).catch(() => null);
+  if (m) await logActivity('Deleted title', m.title);
+  refresh();
+  redirect('/admin/titles?deleted=1');
+}
+
+export type BulkAction = 'feature' | 'unfeature' | 'trend' | 'untrend' | 'lock' | 'unlock' | 'delete';
+
+export async function bulkTitles(ids: number[], action: BulkAction) {
+  await requireAdmin();
+  if (ids.length === 0) return;
+  const where = { id: { in: ids.slice(0, 500) } };
+  if (action === 'delete') await prisma.media.deleteMany({ where });
+  else {
+    const data = {
+      feature: { isFeatured: true },
+      unfeature: { isFeatured: false },
+      trend: { isTrending: true },
+      untrend: { isTrending: false },
+      lock: { locked: true },
+      unlock: { locked: false },
+    }[action];
+    await prisma.media.updateMany({ where, data });
+  }
+  await logActivity(`Bulk ${action}`, `${ids.length} titles`);
+  refresh();
+}
+
+/* ========== streams ========== */
+
+const fileUrl = z
   .string()
   .trim()
   .url('Use a full https:// link.')
   .refine((u) => u.startsWith('https://') || u.startsWith('http://localhost'), 'Use an https:// link.')
-  .refine((u) => /\.(m3u8|mp4|webm)$/i.test(new URL(u).pathname), 'Use a direct .m3u8, .mp4 or .webm file, not a web page or embed.');
+  .refine((u) => /\.(m3u8|mp4|webm)$/i.test(new URL(u).pathname), 'Use a direct .m3u8, .mp4 or .webm file.');
 
-const NewTitle = z.object({
-  title: z.string().trim().min(1, 'Add a title.').max(200),
-  type: z.enum(['MOVIE', 'SERIES']),
-  releaseYear: z.coerce.number().int().min(1880).max(2100),
-  runtime: z.coerce.number().int().min(0).max(1000).optional(),
-  tagline: z.string().trim().max(200).optional(),
-  overview: z.string().trim().max(4000).optional(),
-  genres: z.string().trim().max(300),
-  language: z.string().trim().min(1).max(60),
-  country: z.string().trim().min(1).max(60),
-  posterUrl: optionalUrl,
-  backdropUrl: optionalUrl,
-  streamUrl: z.preprocess(blankToUndefined, streamUrl.optional()),
-  quality: z.enum(['UHD_4K', 'FHD_1080P', 'HD_720P', 'SD_480P']),
-  license: z.string().trim().min(1, 'Add the licence, e.g. CC BY 4.0 or Public domain.').max(80),
-  season: z.coerce.number().int().min(1).max(100).optional(),
-  episode: z.coerce.number().int().min(1).max(1000).optional(),
-  episodeTitle: z.string().trim().max(200).optional(),
-});
-
-export async function addTitle(_prev: string | null, form: FormData): Promise<string | null> {
-  await requireAdmin();
-  const raw = Object.fromEntries([...form.entries()].filter(([, v]) => v !== ''));
-  const parsed = NewTitle.safeParse(raw);
-  if (!parsed.success) return parsed.error.issues.map((i) => i.message).join(' ');
-  const d = parsed.data;
-
-  const slug = slugify(d.title, d.releaseYear);
-  const media = await prisma.media.upsert({
-    where: { slug },
-    update: {},
-    create: {
-      slug,
-      title: d.title,
-      type: d.type,
-      releaseYear: d.releaseYear,
-      runtime: d.runtime,
-      tagline: d.tagline,
-      overview: d.overview,
-      genres: d.genres.split(',').map((g) => g.trim()).filter(Boolean),
-      language: d.language,
-      country: d.country,
-      posterUrl: d.posterUrl,
-      backdropUrl: d.backdropUrl,
-    },
-  });
-
-  if (d.streamUrl) {
-    let episodeId: number | null = null;
-    if (d.type === 'SERIES') {
-      if (!d.season || !d.episode) return 'For a series, add the season and episode number of this stream.';
-      const ep = await prisma.episode.upsert({
-        where: { mediaId_seasonNumber_episodeNumber: { mediaId: media.id, seasonNumber: d.season, episodeNumber: d.episode } },
-        update: {},
-        create: { mediaId: media.id, seasonNumber: d.season, episodeNumber: d.episode, title: d.episodeTitle || `Episode ${d.episode}` },
-      });
-      episodeId = ep.id;
-    }
-    await prisma.mediaSource.create({
-      data: { mediaId: media.id, episodeId, quality: d.quality, streamUrl: d.streamUrl, license: d.license },
-    });
-  }
-
-  revalidatePath('/', 'layout');
-  return `Saved ${d.title}.`;
-}
-
-export async function toggleFlag(form: FormData) {
-  await requireAdmin();
-  const id = Number(form.get('id'));
-  const flag = form.get('flag');
-  if (!Number.isInteger(id) || (flag !== 'isFeatured' && flag !== 'isTrending')) return;
-  const media = await prisma.media.findUnique({ where: { id }, select: { isFeatured: true, isTrending: true } });
-  if (!media) return;
-  const next = !media[flag];
-  if (flag === 'isFeatured' && next) {
-    await prisma.media.updateMany({ data: { isFeatured: false } });
-  }
-  await prisma.media.update({ where: { id }, data: { [flag]: next } });
-  revalidatePath('/', 'layout');
-}
-
-export async function deleteTitle(form: FormData) {
-  await requireAdmin();
-  const id = Number(form.get('id'));
-  if (!Number.isInteger(id)) return;
-  await prisma.media.delete({ where: { id } });
-  revalidatePath('/', 'layout');
-}
-
-const NewStream = z.object({
+const StreamFields = z.object({
   mediaId: z.coerce.number().int(),
   server: z.string().trim().min(1, 'Name the server, e.g. Main or Backup.').max(40),
   priority: z.coerce.number().int().min(0).max(99).default(0),
   quality: z.enum(['UHD_4K', 'FHD_1080P', 'HD_720P', 'SD_480P']),
-  // A direct file on your storage, or an official YouTube upload.
-  streamUrl: z.string().trim().refine(
-    (u) => youTubeId(u) !== null || streamUrl.safeParse(u).success,
-    'Use a direct https:// .m3u8, .mp4 or .webm file, or an official YouTube video link. Web pages and other sites’ players are not accepted.'
-  ),
+  streamUrl: z
+    .string()
+    .trim()
+    .refine(
+      (u) => youTubeId(u) !== null || fileUrl.safeParse(u).success,
+      'Use a direct https:// .m3u8, .mp4 or .webm file, or an official YouTube link. Web pages and other sites’ players are not accepted.'
+    ),
   subtitlesUrl: optionalUrl,
   license: z.string().trim().min(1, 'Add the licence for this copy.').max(80),
-  season: z.coerce.number().int().min(1).max(100).optional(),
-  episode: z.coerce.number().int().min(1).max(5000).optional(),
-  rights: z.literal('on', { error: 'Confirm you have the right to stream this file.' }),
+  episodeId: z.preprocess(blank, z.coerce.number().int().optional()),
+  rights: z.literal('on', { error: 'Confirm you have the right to stream this.' }),
 });
 
-export async function addStream(_prev: string | null, form: FormData): Promise<string | null> {
+export async function addStream(_prev: FormState, form: FormData): Promise<FormState> {
   await requireAdmin();
-  const raw = Object.fromEntries([...form.entries()].filter(([, v]) => v !== ''));
-  const parsed = NewStream.safeParse(raw);
-  if (!parsed.success) return parsed.error.issues.map((i) => i.message).join(' ');
+  const parsed = StreamFields.safeParse(Object.fromEntries(form));
+  if (!parsed.success) return fail(parsed.error.issues.map((i) => i.message).join(' '));
   const d = parsed.data;
+  const media = await prisma.media.findUnique({ where: { id: d.mediaId }, select: { id: true, type: true, title: true } });
+  if (!media) return fail('That title no longer exists.');
+  if (media.type === 'SERIES' && !d.episodeId) return fail('Pick the episode this stream is for.');
 
-  const media = await prisma.media.findUnique({ where: { id: d.mediaId }, select: { id: true, type: true } });
-  if (!media) return 'That title no longer exists.';
-
-  let episodeId: number | null = null;
-  if (media.type === 'SERIES') {
-    if (!d.season || !d.episode) return 'For a series, add the season and episode number.';
-    const ep = await prisma.episode.upsert({
-      where: { mediaId_seasonNumber_episodeNumber: { mediaId: media.id, seasonNumber: d.season, episodeNumber: d.episode } },
-      update: {},
-      create: { mediaId: media.id, seasonNumber: d.season, episodeNumber: d.episode, title: `Episode ${d.episode}` },
-    });
-    episodeId = ep.id;
-  }
-
-  const ytId = youTubeId(d.streamUrl);
-  await prisma.mediaSource.create({
+  const yt = youTubeId(d.streamUrl);
+  const created = await prisma.mediaSource.create({
     data: {
       mediaId: media.id,
-      episodeId,
-      provider: ytId ? 'youtube' : 'file',
+      episodeId: media.type === 'SERIES' ? d.episodeId! : null,
+      provider: yt ? 'youtube' : 'file',
       server: d.server,
       priority: d.priority,
       quality: d.quality,
-      streamUrl: ytId ? `https://www.youtube.com/watch?v=${ytId}` : d.streamUrl,
-      subtitlesUrl: ytId ? undefined : d.subtitlesUrl,
+      streamUrl: yt ? `https://www.youtube.com/watch?v=${yt}` : d.streamUrl,
+      subtitlesUrl: yt ? null : d.subtitlesUrl ?? null,
       license: d.license,
     },
   });
-  revalidatePath('/', 'layout');
-  return `Added ${d.server}.`;
+  const h = await checkSource(created.id);
+  await logActivity('Added server', `${media.title}: ${d.server}`);
+  refresh();
+  return h?.ok
+    ? done(`Added ${d.server}. It responded correctly.`)
+    : fail(`Added ${d.server}, but the health check failed (${h?.error}). Check the link.`);
 }
 
-export async function deleteStream(form: FormData) {
+export async function updateStream(_prev: FormState, form: FormData): Promise<FormState> {
   await requireAdmin();
   const id = Number(form.get('id'));
-  if (!Number.isInteger(id)) return;
-  await prisma.mediaSource.delete({ where: { id } }).catch(() => null);
-  revalidatePath('/', 'layout');
+  const server = String(form.get('server') ?? '').trim();
+  const priority = Number(form.get('priority'));
+  const license = String(form.get('license') ?? '').trim();
+  if (!server || server.length > 40) return fail('Give the server a name up to 40 characters.');
+  if (!Number.isInteger(priority) || priority < 0 || priority > 99) return fail('Order is a number from 0 to 99.');
+  await prisma.mediaSource.update({ where: { id }, data: { server, priority, ...(license && { license }) } });
+  await logActivity('Edited server', server);
+  refresh();
+  return done('Saved.');
 }
 
-/** Moves a stream one place up or down in its server order. */
-export async function moveStream(form: FormData) {
+export async function deleteStream(id: number) {
   await requireAdmin();
-  const id = Number(form.get('id'));
-  const dir = form.get('dir') === 'up' ? -1 : 1;
-  const source = await prisma.mediaSource.findUnique({ where: { id } });
-  if (!source) return;
-  await prisma.mediaSource.update({ where: { id }, data: { priority: Math.max(0, Math.min(99, source.priority + dir)) } });
-  revalidatePath('/', 'layout');
+  const s = await prisma.mediaSource
+    .delete({ where: { id }, include: { media: { select: { title: true } } } })
+    .catch(() => null);
+  if (s) await logActivity('Removed server', `${s.media.title}: ${s.server}`);
+  refresh();
+}
+
+export async function moveStream(id: number, dir: -1 | 1) {
+  await requireAdmin();
+  const s = await prisma.mediaSource.findUnique({ where: { id } });
+  if (!s) return;
+  await prisma.mediaSource.update({ where: { id }, data: { priority: Math.max(0, Math.min(99, s.priority + dir)) } });
+  refresh();
+}
+
+export async function checkStreamAction(id: number) {
+  await requireAdmin();
+  const h = await checkSource(id);
+  refresh();
+  return h;
+}
+
+/** Saves the result of a check the admin's browser ran (how viewers actually load the file). */
+export async function saveCheck(results: { id: number; ok: boolean; error?: string }[]) {
+  await requireAdmin();
+  const now = new Date();
+  await prisma.$transaction(
+    results.slice(0, 500).map((r) =>
+      prisma.mediaSource.update({
+        where: { id: r.id },
+        data: { lastStatus: r.ok ? 'ok' : 'error', lastError: r.ok ? null : (r.error ?? 'Did not load').slice(0, 300), lastCheckedAt: now },
+      })
+    )
+  );
+  const bad = results.filter((r) => !r.ok).length;
+  if (results.length > 1) await logActivity('Checked servers', `${results.length - bad} working, ${bad} failing`);
+  refresh();
+}
+
+/** id, kind and link of servers to check in the browser. */
+export async function listForCheck(onlyMediaId?: number) {
+  await requireAdmin();
+  return prisma.mediaSource.findMany({
+    where: onlyMediaId ? { mediaId: onlyMediaId } : {},
+    select: { id: true, provider: true, streamUrl: true },
+  });
+}
+
+export async function checkAllStreams(onlyMediaId?: number) {
+  await requireAdmin();
+  const ids = (
+    await prisma.mediaSource.findMany({ where: onlyMediaId ? { mediaId: onlyMediaId } : {}, select: { id: true } })
+  ).map((s) => s.id);
+  const r = await checkMany(ids);
+  await logActivity('Checked servers', `${r.ok} working, ${r.bad} failing`);
+  refresh();
+  return r;
+}
+
+/* ========== sync ========== */
+
+export async function runSyncNow(): Promise<FormState> {
+  await requireAdmin();
+  if (!process.env.TMDB_API_KEY) return fail('Add TMDB_API_KEY first.');
+  const running = await prisma.syncRun.findFirst({
+    where: { finishedAt: null, startedAt: { gte: new Date(Date.now() - 10 * 60e3) } },
+  });
+  if (running) return fail('A sync is already running. Wait for it to finish.');
+  try {
+    const r = await runSync(prisma, 'admin');
+    await logActivity('Ran catalogue sync', `${r.movies} movies, ${r.series} series, ${r.episodes} episodes in ${r.seconds}s`);
+    refresh();
+    return r.failed.length
+      ? fail(`Finished in ${r.seconds}s with ${r.failed.length} errors. See the history below.`)
+      : done(`Done in ${r.seconds}s: ${r.movies} movies, ${r.series} series, ${r.episodes} episodes.`);
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+}
+
+/* ========== activity ========== */
+
+export async function clearActivity() {
+  await requireAdmin();
+  await prisma.adminLog.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 30 * 864e5) } } });
+  await logActivity('Cleared activity older than 30 days');
+  revalidatePath('/admin/activity');
 }
