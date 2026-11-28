@@ -1,3 +1,4 @@
+import { isAdmin, requireAdmin } from '@/lib/admin/auth';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { connection } from 'next/server';
@@ -14,11 +15,14 @@ import { TitleYouTube } from './TitleYouTube';
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | undefined>> };
 
 export async function generateMetadata({ params }: Props) {
+  if (!(await isAdmin())) return { title: 'Admin' };
   const m = await prisma.media.findUnique({ where: { id: Number((await params).id) || 0 }, select: { title: true } });
   return { title: m?.title ?? 'Title' };
 }
 
 export default async function EditTitlePage({ params, searchParams }: Props) {
+  // Layouts and pages render in parallel, so each page checks the session itself.
+  await requireAdmin();
   await connection();
   const id = Number((await params).id);
   const sp = await searchParams;

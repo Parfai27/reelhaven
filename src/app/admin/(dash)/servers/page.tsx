@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/admin/auth';
 import Link from 'next/link';
 import { connection } from 'next/server';
 import { Trash2 } from 'lucide-react';
@@ -13,6 +14,8 @@ export const metadata = { title: 'Servers' };
 const QUALITY: Record<string, string> = { UHD_4K: '4K', FHD_1080P: '1080p', HD_720P: '720p', SD_480P: '480p' };
 
 export default async function ServersPage({ searchParams }: { searchParams: Promise<{ status?: string; type?: string }> }) {
+  // Layouts and pages render in parallel, so each page checks the session itself.
+  await requireAdmin();
   await connection();
   const sp = await searchParams;
   const where: Prisma.MediaSourceWhereInput = {

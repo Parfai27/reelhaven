@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/admin/auth';
 import { connection } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { Badge, Card, Empty, PageHeader, ago } from '../../_components/ui';
@@ -7,6 +8,8 @@ export const metadata = { title: 'Catalogue sync' };
 export const maxDuration = 300;
 
 export default async function SyncPage() {
+  // Layouts and pages render in parallel, so each page checks the session itself.
+  await requireAdmin();
   await connection();
   const runs = await prisma.syncRun.findMany({ orderBy: { startedAt: 'desc' }, take: 30 });
   const region = (process.env.WATCH_REGION ?? 'US').toUpperCase();

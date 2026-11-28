@@ -1,7 +1,7 @@
 import { connection } from 'next/server';
 import { CheckCircle2, XCircle } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
-import { MIN_PASSWORD, passwordSource } from '@/lib/admin/auth';
+import { MIN_PASSWORD, passwordSource, requireAdmin } from '@/lib/admin/auth';
 import { Card, PageHeader, ago } from '../../_components/ui';
 import { ActionButton } from '../../_components/client';
 import { signOutEverywhere } from '../../actions';
@@ -22,6 +22,8 @@ function Check({ ok, label, hint }: { ok: boolean; label: string; hint: string }
 }
 
 export default async function SettingsPage() {
+  // Layouts and pages render in parallel, so each page checks the session itself.
+  await requireAdmin();
   await connection();
   const [source, pwSetting, dbOk] = await Promise.all([
     passwordSource(),

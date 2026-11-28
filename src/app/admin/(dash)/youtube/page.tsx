@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/admin/auth';
 import Image from 'next/image';
 import Link from 'next/link';
 import { connection } from 'next/server';
@@ -14,6 +15,8 @@ export const metadata = { title: 'YouTube finder' };
 const PAGE = 15;
 
 export default async function YouTubeFinderPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  // Layouts and pages render in parallel, so each page checks the session itself.
+  await requireAdmin();
   await connection();
   const sp = await searchParams;
   const page = Math.max(1, Number(sp.page) || 1);

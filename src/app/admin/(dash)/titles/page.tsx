@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/admin/auth';
 import Link from 'next/link';
 import { connection } from 'next/server';
 import { Plus } from 'lucide-react';
@@ -15,6 +16,8 @@ const PAGE = 50;
 type SP = Record<string, string | undefined>;
 
 export default async function TitlesPage({ searchParams }: { searchParams: Promise<SP> }) {
+  // Layouts and pages render in parallel, so each page checks the session itself.
+  await requireAdmin();
   await connection();
   const sp = await searchParams;
   const q = sp.q?.trim() ?? '';

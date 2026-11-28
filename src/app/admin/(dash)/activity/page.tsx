@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/admin/auth';
 import Link from 'next/link';
 import { connection } from 'next/server';
 import { prisma } from '@/lib/prisma';
@@ -12,6 +13,8 @@ const PAGE = 100;
 const fmt = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
 
 export default async function ActivityPage({ searchParams }: { searchParams: Promise<{ page?: string; q?: string }> }) {
+  // Layouts and pages render in parallel, so each page checks the session itself.
+  await requireAdmin();
   await connection();
   const sp = await searchParams;
   const page = Math.max(1, Number(sp.page) || 1);

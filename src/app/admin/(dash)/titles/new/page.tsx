@@ -1,10 +1,13 @@
+import { requireAdmin } from '@/lib/admin/auth';
 import { Card, PageHeader } from '../../../_components/ui';
 import { TmdbImport } from './TmdbImport';
 import { TitleForm } from '../TitleForm';
 
 export const metadata = { title: 'Add title' };
 
-export default function NewTitlePage() {
+export default async function NewTitlePage() {
+  // Layouts and pages render in parallel, so each page checks the session itself.
+  await requireAdmin();
   return (
     <>
       <PageHeader

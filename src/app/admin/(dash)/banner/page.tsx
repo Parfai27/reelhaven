@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/admin/auth';
 import Image from 'next/image';
 import Link from 'next/link';
 import { connection } from 'next/server';
@@ -10,6 +11,8 @@ import { setFlag } from '../../actions';
 export const metadata = { title: 'Home banner' };
 
 export default async function BannerPage() {
+  // Layouts and pages render in parallel, so each page checks the session itself.
+  await requireAdmin();
   await connection();
   const now = new Date();
   const [pinned, candidates] = await Promise.all([

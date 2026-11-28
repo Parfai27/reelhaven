@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { connection } from 'next/server';
 import { AlertTriangle, CheckCircle2, Film, Plus, RefreshCw, Server } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
-import { passwordSource } from '@/lib/admin/auth';
+import { passwordSource, requireAdmin } from '@/lib/admin/auth';
 import { ANIME, CARTOON } from '@/lib/queries';
 import { Badge, Card, PageHeader, Stat, ago } from '../_components/ui';
 import { btn } from '../_components/styles';
@@ -10,6 +10,8 @@ import { btn } from '../_components/styles';
 export const metadata = { title: 'Overview' };
 
 export default async function OverviewPage() {
+  // Layouts and pages render in parallel, so each page checks the session itself.
+  await requireAdmin();
   await connection();
   const now = new Date();
   const weekAgo = new Date(now.getTime() - 7 * 864e5);
