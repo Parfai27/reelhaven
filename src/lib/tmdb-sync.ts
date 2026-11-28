@@ -12,15 +12,37 @@ const IMG = process.env.TMDB_IMAGE_BASE ?? 'https://image.tmdb.org/t/p';
 const REGION = (process.env.WATCH_REGION ?? 'US').toUpperCase();
 
 // Reelhaven is for movies, scripted series and animation: no talk, news, reality or soap TV.
-const SKIP_TV_GENRES = new Set([10767, 10763, 10764, 10766]);
-const SKIP_TV_GENRE_NAMES = new Set(['Talk', 'News', 'Reality', 'Soap']);
+const SKIP_TV_GENRES = new Set([10767, 10763, 10764, 10766, 99]);
+const SKIP_TV_GENRE_NAMES = new Set(['Talk', 'News', 'Reality', 'Soap', 'Documentary']);
+/** TMDB movie genre id for documentaries. */
+const DOCUMENTARY = 99;
+
+// Feature content only: no short films, concert films or documentaries,
+// and no series made of very short episodes.
+export const MIN_MOVIE_MINUTES = 40;
+export const MIN_EPISODE_MINUTES = 10;
+
+/** Why a movie doesn't belong on Reelhaven, or null if it does. */
+export function movieExclusion(runtime: number | null | undefined, genres: string[]) {
+  if (runtime && runtime < MIN_MOVIE_MINUTES) return `a short film (${runtime} min)`;
+  if (genres.includes('Documentary')) return 'a documentary';
+  if (genres.length > 0 && genres.every((g) => g === 'Music')) return 'a concert or music film';
+  return null;
+}
+
+/** Why a series doesn't belong on Reelhaven, or null if it does. */
+export function seriesExclusion(episodeRuntime: number | null | undefined, genres: string[]) {
+  if (genres.includes('Documentary')) return 'a documentary series';
+  if (episodeRuntime && episodeRuntime < MIN_EPISODE_MINUTES) return `a series of very short episodes (${episodeRuntime} min)`;
+  return null;
+}
 // TMDB tv "type": keep only drama-style shows (anime and cartoons are "Scripted").
 const ALLOWED_TV_TYPES = new Set(['Scripted', 'Miniseries', 'Animation']);
 
 type Provider = { provider_id: number; provider_name: string; logo_path: string | null };
 type ProviderRegion = { link?: string; flatrate?: Provider[]; free?: Provider[]; ads?: Provider[]; rent?: Provider[]; buy?: Provider[] };
 type Video = { site: string; type: string; key: string; official?: boolean };
-type EpisodeRef = { season_number: number; episode_number: number; air_date: string | null; name: string };
+type EpisodeRef = { season_number: number; episode_number: number; air_date: string | null; name: string; runtime?: number | null };
 
 type ListItem = { id: number; adult?: boolean; genre_ids?: number[] };
 type MovieDetails = {
@@ -104,7 +126,7 @@ async function listIds(paths: string[], pages: number, isTv: boolean) {
     for (let page = 1; page <= pages; page++) {
       const { results } = await tmdb<{ results: ListItem[] }>(path, { page: String(page), region: REGION });
       results
-        .filter((r) => !r.adult && !(isTv && r.genre_ids?.some((g) => SKIP_TV_GENRES.has(g))))
+        .filter((r) => !r.adult && !(isTv ? r.genre_ids?.some((g) => SKIP_TV_GENRES.has(g)) : r.genre_ids?.includes(DOCUMENTARY)))
         .forEach((r) => ids.add(r.id));
     }
   }
@@ -155,9 +177,43 @@ export interface SyncResult { movies: number; series: number; episodes: number; 
 type Existing = { id: number; credit: string | null; locked: boolean } | null;
 const protectedTitle = (e: Existing) => Boolean(e && (e.credit || e.locked));
 
-/** Creates or refreshes one movie from TMDB. Returns the catalogue id. */
-export async function upsertMovie(prisma: PrismaClient, id: number, opts: { trending?: boolean } = {}) {
+/** Deletes titles (with their episodes, servers and saved YouTube searches). */
+async function removeTitles(prisma: PrismaClient, where: Prisma.MediaWhereInput) {
+  const ids = (await prisma.media.findMany({ where, select: { id: true } })).map((m) => m.id);
+  if (ids.length === 0) return 0;
+  await prisma.youTubeSearch.deleteMany({ where: { mediaId: { in: ids } } });
+  return (await prisma.media.deleteMany({ where: { id: { in: ids } } })).count;
+}
+
+/** Removes anything already stored that breaks the feature-only rules. */
+export async function cleanupCatalog(prisma: PrismaClient) {
+  // Series without a stored runtime are judged by the average length of their episodes.
+  const shortSeries = await prisma.$queryRaw<{ id: number }[]>`
+    SELECT m.id FROM "Media" m
+    WHERE m.type = 'SERIES' AND (
+      m.runtime < ${MIN_EPISODE_MINUTES}
+      OR (m.runtime IS NULL AND (SELECT avg(e.runtime) FROM "Episode" e WHERE e."mediaId" = m.id AND e.runtime > 0) < ${MIN_EPISODE_MINUTES})
+    )`;
+  return removeTitles(prisma, {
+    OR: [
+      { type: 'MOVIE', runtime: { lt: MIN_MOVIE_MINUTES } },
+      { genres: { has: 'Documentary' } },
+      { type: 'MOVIE', genres: { equals: ['Music'] } },
+      { id: { in: shortSeries.map((s) => s.id) } },
+    ],
+  });
+}
+
+export type TitleResult = { mediaId: number; episodes?: number } | { removed: number; reason: string };
+
+/** Creates or refreshes one movie from TMDB. */
+export async function upsertMovie(prisma: PrismaClient, id: number, opts: { trending?: boolean } = {}): Promise<TitleResult> {
   const d = await tmdb<MovieDetails>(`/movie/${id}`, { append_to_response: 'videos,watch/providers' });
+  const why = movieExclusion(d.runtime, (d.genres ?? []).map((g) => g.name));
+  if (why) {
+    const gone = await removeTitles(prisma, { type: 'MOVIE', tmdbId: id });
+    return { removed: gone, reason: `${d.title} is ${why}. Reelhaven lists feature films only.` };
+  }
   const released = date(d.release_date);
   const year = released?.getUTCFullYear() ?? new Date().getUTCFullYear();
   const { providers, link } = providersOf(d['watch/providers']);
@@ -198,19 +254,19 @@ export async function upsertMovie(prisma: PrismaClient, id: number, opts: { tren
         ...(existing.credit && !existing.locked && { posterUrl: data.posterUrl ?? undefined, backdropUrl: data.backdropUrl ?? undefined }),
       },
     });
-    return existing.id;
+    return { mediaId: existing.id };
   }
   if (existing) {
     await prisma.media.update({ where: { id: existing.id }, data });
-    return existing.id;
+    return { mediaId: existing.id };
   }
   const created = await prisma.media.create({
     data: { ...data, type: 'MOVIE', tmdbId: id, slug: await uniqueSlug(prisma, slugBase(d.title, year), id) },
   });
-  return created.id;
+  return { mediaId: created.id };
 }
 
-export type SeriesResult = { mediaId: number; episodes: number } | { removed: number; reason: string };
+export type SeriesResult = TitleResult;
 
 /** Creates or refreshes one series from TMDB, with the episodes of its current seasons. */
 export async function upsertSeries(prisma: PrismaClient, id: number, opts: { trending?: boolean } = {}): Promise<SeriesResult> {
@@ -219,6 +275,11 @@ export async function upsertSeries(prisma: PrismaClient, id: number, opts: { tre
   if (!fits) {
     const removed = await prisma.media.deleteMany({ where: { type: 'SERIES', tmdbId: id, credit: null, locked: false } });
     return { removed: removed.count, reason: `${d.name} is ${d.type ?? 'a TV show'}, not a movie, series or animation.` };
+  }
+  const why = seriesExclusion(d.episode_run_time?.[0] ?? d.last_episode_to_air?.runtime, (d.genres ?? []).map((g) => g.name));
+  if (why) {
+    const gone = await removeTitles(prisma, { type: 'SERIES', tmdbId: id });
+    return { removed: gone, reason: `${d.name} is ${why}. Reelhaven lists full-length series only.` };
   }
   const first = date(d.first_air_date);
   const year = first?.getUTCFullYear() ?? new Date().getUTCFullYear();
@@ -279,6 +340,10 @@ export async function syncCatalog(prisma: PrismaClient, log: (msg: string) => vo
   const failed: string[] = [];
   let episodes = 0;
   let removedShows = 0;
+  let removedMovies = 0;
+
+  const cleaned = await cleanupCatalog(prisma);
+  if (cleaned) log(`Removed ${cleaned} short films, documentaries or short-episode series.`);
 
   log(`Fetching lists for region ${REGION}…`);
   const trendingMovies = await listIds(['/trending/movie/week'], 2, false);
@@ -301,7 +366,8 @@ export async function syncCatalog(prisma: PrismaClient, log: (msg: string) => vo
   log(`Syncing ${movieIds.size} movies…`);
   await pool([...movieIds], 8, async (id) => {
     try {
-      await upsertMovie(prisma, id, { trending: trendingMovies.has(id) });
+      const r = await upsertMovie(prisma, id, { trending: trendingMovies.has(id) });
+      if ('removed' in r) removedMovies += r.removed;
     } catch (e) {
       failed.push(`movie ${id}: ${(e as Error).message}`);
     }
@@ -312,13 +378,13 @@ export async function syncCatalog(prisma: PrismaClient, log: (msg: string) => vo
     try {
       const r = await upsertSeries(prisma, id, { trending: trendingTv.has(id) });
       if ('removed' in r) removedShows += r.removed;
-      else episodes += r.episodes;
+      else episodes += r.episodes ?? 0;
     } catch (e) {
       failed.push(`tv ${id}: ${(e as Error).message}`);
     }
   });
 
-  return { movies: movieIds.size, series: tvIds.size - removedShows, episodes, removed: removedShows, failed, seconds: Math.round((Date.now() - started) / 1000) };
+  return { movies: movieIds.size - removedMovies, series: tvIds.size - removedShows, episodes, removed: removedShows + removedMovies + cleaned, failed, seconds: Math.round((Date.now() - started) / 1000) };
 }
 
 /** Runs the sync and records it in the dashboard's history. */

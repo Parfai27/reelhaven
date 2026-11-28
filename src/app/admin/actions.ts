@@ -23,7 +23,7 @@ import {
 } from '@/lib/admin/auth';
 import { checkMany, checkSource } from '@/lib/admin/health';
 import { DAILY_QUOTA, applyChannelLists, channelLists, markChannel, quotaUsed, searchYouTube, type Candidate } from '@/lib/admin/youtube-finder';
-import { runSync, searchTmdb, upsertMovie, upsertSeries, type TmdbSearchResult } from '@/lib/tmdb-sync';
+import { movieExclusion, runSync, searchTmdb, seriesExclusion, upsertMovie, upsertSeries, type TmdbSearchResult } from '@/lib/tmdb-sync';
 
 export type FormState = { ok?: boolean; message?: string } | null;
 
@@ -108,7 +108,9 @@ export async function importFromTmdb(type: 'MOVIE' | 'SERIES', tmdbId: number): 
   if (!(await isAdmin())) return { error: 'Sign in again.' };
   try {
     if (type === 'MOVIE') {
-      const id = await upsertMovie(prisma, tmdbId);
+      const res = await upsertMovie(prisma, tmdbId);
+      if ('removed' in res) return { error: res.reason };
+      const id = res.mediaId;
       const m = await prisma.media.findUnique({ where: { id }, select: { title: true } });
       await logActivity('Imported title from TMDB', m?.title);
       refresh();
@@ -167,11 +169,20 @@ function titleData(d: z.infer<typeof TitleFields>) {
   };
 }
 
+/** Same feature-only rules as the sync: no shorts, documentaries, concert films or short-episode series. */
+function breaksRules(d: z.infer<typeof TitleFields>) {
+  const genres = d.genres.split(',').map((g) => g.trim()).filter(Boolean);
+  const why = d.type === 'MOVIE' ? movieExclusion(d.runtime, genres) : seriesExclusion(d.runtime, genres);
+  return why ? `This is ${why}. Reelhaven lists feature films and full-length series only.` : null;
+}
+
 export async function createTitle(_prev: FormState, form: FormData): Promise<FormState> {
   await requireAdmin();
   const parsed = TitleFields.safeParse(Object.fromEntries(form));
   if (!parsed.success) return fail(parsed.error.issues.map((i) => i.message).join(' '));
   const d = parsed.data;
+  const rule = breaksRules(d);
+  if (rule) return fail(rule);
   let slug = slugify(d.title, d.releaseYear);
   if (await prisma.media.findUnique({ where: { slug } })) slug = `${slug}-${Date.now().toString(36)}`;
   const media = await prisma.media.create({ data: { ...titleData(d), type: d.type, slug, locked: true } });
@@ -185,6 +196,8 @@ export async function updateTitle(_prev: FormState, form: FormData): Promise<For
   const id = Number(form.get('id'));
   const parsed = TitleFields.safeParse(Object.fromEntries(form));
   if (!parsed.success) return fail(parsed.error.issues.map((i) => i.message).join(' '));
+  const rule = breaksRules(parsed.data);
+  if (rule) return fail(rule);
   const media = await prisma.media.findUnique({ where: { id }, select: { id: true } });
   if (!media) return fail('That title no longer exists.');
   await prisma.media.update({
@@ -208,10 +221,11 @@ export async function refreshFromTmdb(id: number): Promise<FormState> {
   try {
     // A manual refresh is meant to overwrite text and artwork, so unlock first.
     if (m.locked) await prisma.media.update({ where: { id }, data: { locked: false } });
-    if (m.type === 'MOVIE') await upsertMovie(prisma, m.tmdbId);
-    else {
-      const r = await upsertSeries(prisma, m.tmdbId);
-      if ('removed' in r) return fail(r.reason);
+    const r = m.type === 'MOVIE' ? await upsertMovie(prisma, m.tmdbId) : await upsertSeries(prisma, m.tmdbId);
+    if ('removed' in r) {
+      await logActivity('Removed title', r.reason);
+      refresh();
+      redirect('/admin/titles?deleted=1');
     }
     await logActivity('Refreshed from TMDB', m.title);
     refresh();

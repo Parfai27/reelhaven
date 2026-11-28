@@ -127,7 +127,7 @@ export default async function TitlesPage({ searchParams }: { searchParams: Promi
           featured: r.isFeatured,
           trending: r.isTrending,
           locked: r.locked,
-          source: r.credit ? 'Open film' : r.tmdbId ? 'TMDB' : 'Manual',
+          source: r.tmdbId ? 'TMDB' : 'Manual',
           servers: r._count.sources,
         }))}
       />

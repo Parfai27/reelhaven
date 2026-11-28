@@ -24,9 +24,9 @@ const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000';
 
 export const metadata: Metadata = {
   metadataBase: new URL(appUrl),
-  title: { default: 'Reelhaven: free films you can watch tonight', template: '%s | Reelhaven' },
+  title: { default: 'Reelhaven: movies, series and anime', template: '%s | Reelhaven' },
   description:
-    'Watch open and public-domain films and series for free. No account needed: save titles to My List and pick up where you left off.',
+    'Trending movies, series, anime and cartoons, new episodes and air dates. No account needed: save titles to My List and pick up where you left off.',
   applicationName: 'Reelhaven',
   openGraph: { siteName: 'Reelhaven', type: 'website' },
 };

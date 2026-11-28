@@ -14,7 +14,7 @@ export function Footer() {
         <div className="max-w-sm">
           <Logo />
           <p className="mt-4 text-sm leading-relaxed text-muted">
-            What’s new in film and TV, where to watch it, and open films you can play right here for free.
+            What’s new in movies, series, anime and cartoons, with new episodes and air dates in one place.
           </p>
         </div>
 

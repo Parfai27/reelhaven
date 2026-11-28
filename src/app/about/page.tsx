@@ -7,23 +7,27 @@ export default function AboutPage() {
   return (
     <Prose title="About Reelhaven">
       <p>
-        Reelhaven is a free place to watch films and series that are meant to be shared. There are no
-        accounts and no ads: what you save stays in your own browser.
+        Reelhaven follows feature films, series, anime and cartoons: what’s trending, what’s new this week and when the next
+        episode airs. There are no accounts: what you save stays in your own browser.
       </p>
-      <h2>Where the films come from</h2>
-      <p>Every title on Reelhaven is one of these:</p>
+      <h2>What’s on Reelhaven</h2>
       <ul>
-        <li>Public domain, so anyone may show it.</li>
-        <li>Released under a Creative Commons licence, such as the Blender Studio open movies (CC BY).</li>
-        <li>Licensed to Reelhaven by the people who own it.</li>
+        <li>Feature films of 40 minutes or more.</li>
+        <li>Full-length series, anime and cartoons.</li>
+        <li>No short films, documentaries, concert films, talk shows, news or reality TV.</li>
       </ul>
-      <p>The licence for each title is shown on its page, under Licence.</p>
+      <h2>Where the streams come from</h2>
+      <p>A title has a Play button only when Reelhaven may show it. Every stream is one of these:</p>
+      <ul>
+        <li>An official upload by the film’s studio, distributor or creator, such as their own YouTube channel.</li>
+        <li>Licensed to Reelhaven by the people who own it.</li>
+        <li>Public domain, so anyone may show it.</li>
+      </ul>
+      <p>The licence for each stream is shown on its title’s page.</p>
       <h2>Credits</h2>
       <p>
-        Open movies © Blender Foundation, <a href="https://studio.blender.org">studio.blender.org</a>,
-        licensed under CC BY. Some film data and images come from{' '}
-        <a href="https://www.themoviedb.org">TMDB</a>. This product uses the TMDB API but is not endorsed
-        or certified by TMDB.
+        Film and TV data and images come from <a href="https://www.themoviedb.org">TMDB</a>. This product uses the TMDB
+        API but is not endorsed or certified by TMDB.
       </p>
     </Prose>
   );

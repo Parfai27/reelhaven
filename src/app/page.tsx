@@ -14,8 +14,7 @@ export default async function HomePage() {
       <main className="mx-auto max-w-xl px-6 py-32 text-center">
         <h1 className="font-display text-3xl font-bold">The catalogue is empty</h1>
         <p className="mt-3 text-muted">
-          Run <code className="rounded bg-surface-2 px-1.5 py-0.5">npm run db:seed</code> for the open films and{' '}
-          <code className="rounded bg-surface-2 px-1.5 py-0.5">npm run sync</code> for current movies and series.
+          Run <code className="rounded bg-surface-2 px-1.5 py-0.5">npm run sync</code> to load current movies and series.
         </p>
         <Link href="/admin" className="mt-6 inline-block rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-accent-ink">
           Open admin

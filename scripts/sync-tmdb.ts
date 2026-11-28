@@ -8,7 +8,7 @@ const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: proc
 
 runSync(prisma, 'cli', (m) => console.log(m))
   .then((r) => {
-    console.log(`Done in ${r.seconds}s: ${r.movies} movies, ${r.series} series, ${r.episodes} episodes. Removed ${r.removed} shows that aren't movies, series or animation.`);
+    console.log(`Done in ${r.seconds}s: ${r.movies} movies, ${r.series} series, ${r.episodes} episodes. Removed ${r.removed} titles that don't fit (talk/reality TV, short films, documentaries, short-episode series).`);
     if (r.failed.length) console.log(`${r.failed.length} failed:\n  ${r.failed.slice(0, 10).join('\n  ')}`);
   })
   .catch((e) => {

@@ -9,9 +9,9 @@
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Neon-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
 [![MIT License](https://img.shields.io/badge/license-MIT-10B981?style=for-the-badge)](LICENSE)
 
-Reelhaven is a streaming-catalogue website built with Next.js 16. It keeps an up‑to‑date catalogue of movies, series, anime and cartoons from TMDB, tracks new episodes and upcoming air dates, and plays open, public-domain or licensed films in a custom video player with multiple servers, quality and speed controls, and subtitles. No account is needed: My List, Continue watching and followed shows are saved in the viewer's browser.
+Reelhaven is a streaming-catalogue website built with Next.js 16. It keeps an up‑to‑date catalogue of movies, series, anime and cartoons from TMDB, tracks new episodes and upcoming air dates, and plays titles you have the rights to show (official uploads, licensed or public-domain films) in a custom video player with multiple servers, quality and speed controls, and subtitles. No account is needed: My List, Continue watching and followed shows are saved in the viewer's browser.
 
-> **Content policy.** Reelhaven only streams video its operator owns or is licensed to show: public-domain films, Creative Commons work, licensed files, and official uploads by rights holders. Everything else is listed for discovery only (details, trailer, episodes, My List) with no Play button. The admin refuses links to web pages and third-party embed players.
+> **Content policy.** Reelhaven lists feature films (40+ minutes) and full-length series, anime and cartoons. Short films, documentaries, concert films, talk shows, news and reality TV are left out automatically. It only streams video its operator owns or is licensed to show: official uploads by rights holders, licensed files and public-domain films. Everything else is listed for discovery only (details, trailer, episodes, My List) with no Play button. The admin refuses links to web pages and third-party embed players.
 
 ---
 
@@ -112,7 +112,6 @@ Edit `.env`: set `DATABASE_URL`, a long random `ADMIN_SECRET` and `CRON_SECRET`,
 
 ```powershell
 npm run db:migrate   # create the tables
-npm run db:seed      # open films (Blender Studio, CC BY) with working streams
 npm run sync         # current movies, series, anime and cartoons from TMDB (needs TMDB_API_KEY)
 npm run dev          # http://localhost:3000
 ```
@@ -141,7 +140,6 @@ Never commit `.env`. It is already in `.gitignore`.
 | `npm run typecheck` | TypeScript check |
 | `npm run lint` | ESLint |
 | `npm run db:migrate` | Apply schema changes in development |
-| `npm run db:seed` | Load the open films and their servers |
 | `npm run db:studio` | Browse the database |
 | `npm run sync` | Bring movies, series, anime and episodes up to date from TMDB |
 | `npm run enrich` | Fill in TMDB artwork for hand-added titles |
@@ -163,7 +161,7 @@ Each title or episode can have several servers, managed in **Admin → Streams**
 
 | Field | Meaning |
 |---|---|
-| Server name | Shown to viewers, e.g. "Main", "Backup", "Blender Studio" |
+| Server name | Shown to viewers, e.g. "Main", "Backup", "YouTube: Studio name" |
 | Order | 0 plays first; the player falls back to the next on failure |
 | Link | A direct `https://` `.m3u8`, `.mp4` or `.webm` file, **or** an official YouTube video link |
 | Quality | Shown as a tag (4K, 1080p, 720p, 480p) |
@@ -247,13 +245,11 @@ The site runs on **Vercel** with a hosted **PostgreSQL** database (Neon works we
 2. Add a Postgres database (Vercel Marketplace → Neon) so `DATABASE_URL` is set.
 3. Add `ADMIN_SECRET`, `CRON_SECRET`, `TMDB_API_KEY` and `NEXT_PUBLIC_APP_URL` in Project → Settings → Environment Variables.
 4. Deploy. The build runs `prisma migrate deploy` before `next build`.
-5. Load content once: run `npm run db:seed` and `npm run sync` against the production `DATABASE_URL`, or call `/api/cron/sync` with `Authorization: Bearer <CRON_SECRET>`.
+5. Load content once: run `npm run sync` against the production `DATABASE_URL`, or call `/api/cron/sync` with `Authorization: Bearer <CRON_SECRET>`.
 
 ## Credits and licences
 
 - Film and TV data and images: [TMDB](https://www.themoviedb.org). This product uses the TMDB API but is not endorsed or certified by TMDB.
-- Open movies: © Blender Foundation, [studio.blender.org](https://studio.blender.org), licensed CC BY.
-- Backup copies of the open films: [Internet Archive](https://archive.org).
 - Code licensed under the [MIT License](LICENSE). The licence covers the code only: film data, artwork and videos keep their own licences and terms.
 
 ## Roadmap
