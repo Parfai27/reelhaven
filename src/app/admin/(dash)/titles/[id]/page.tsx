@@ -9,6 +9,7 @@ import { btn } from '../../../_components/styles';
 import { deleteTitle, refreshFromTmdb } from '../../../actions';
 import { TitleForm } from '../TitleForm';
 import { StreamsManager } from './StreamsManager';
+import { TitleYouTube } from './TitleYouTube';
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | undefined>> };
 
@@ -127,6 +128,21 @@ export default async function EditTitlePage({ params, searchParams }: Props) {
               }))}
             />
           </div>
+
+          <Card
+            title="Find on YouTube"
+            description={
+              isSeries
+                ? 'Pick an episode, then search for an official full upload to add as a server.'
+                : 'Search for an official full-length upload to add as a server.'
+            }
+          >
+            <TitleYouTube
+              mediaId={media.id}
+              isSeries={isSeries}
+              episodes={media.episodes.map((e) => ({ id: e.id, s: e.seasonNumber, e: e.episodeNumber, title: e.title }))}
+            />
+          </Card>
 
           {isSeries && (
             <Card title="Episodes" description="The sync saves the current seasons; older ones load when someone opens them on the site.">

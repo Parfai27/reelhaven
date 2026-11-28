@@ -148,3 +148,17 @@ model Setting {
   value     String   @db.Text
   updatedAt DateTime @updatedAt
 }
+/// Cached YouTube search for a title (or one episode), so the daily quota isn't spent twice.
+model YouTubeSearch {
+  id        Int      @id @default(autoincrement())
+  mediaId   Int
+  episodeId Int?
+  query     String
+  results   Json
+  /// Video ids the admin dismissed for this title.
+  dismissed String[] @default([])
+  createdAt DateTime @default(now())
+
+  @@unique([mediaId, episodeId])
+  @@index([createdAt])
+}

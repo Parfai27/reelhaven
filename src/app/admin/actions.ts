@@ -22,6 +22,7 @@ import {
   verifyPassword,
 } from '@/lib/admin/auth';
 import { checkMany, checkSource } from '@/lib/admin/health';
+import { DAILY_QUOTA, applyChannelLists, channelLists, markChannel, quotaUsed, searchYouTube, type Candidate } from '@/lib/admin/youtube-finder';
 import { runSync, searchTmdb, upsertMovie, upsertSeries, type TmdbSearchResult } from '@/lib/tmdb-sync';
 
 export type FormState = { ok?: boolean; message?: string } | null;
@@ -423,4 +424,128 @@ export async function clearActivity() {
   await prisma.adminLog.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 30 * 864e5) } } });
   await logActivity('Cleared activity older than 30 days');
   revalidatePath('/admin/activity');
+}
+
+/* ========== YouTube finder ========== */
+
+const CACHE_DAYS = 14;
+
+export type FinderResult = {
+  query?: string;
+  candidates: Candidate[];
+  cachedAt?: string;
+  fromCache?: boolean;
+  quota: { used: number; limit: number };
+  error?: string;
+  approvedIds: string[];
+};
+
+async function finderTarget(mediaId: number, episodeId: number | null) {
+  const media = await prisma.media.findUnique({
+    where: { id: mediaId },
+    select: { id: true, title: true, releaseYear: true, runtime: true, type: true, sources: { select: { streamUrl: true, provider: true } } },
+  });
+  if (!media) return null;
+  const episode = episodeId
+    ? await prisma.episode.findUnique({ where: { id: episodeId }, select: { seasonNumber: true, episodeNumber: true, title: true, runtime: true } })
+    : null;
+  return { media, episode };
+}
+
+/** Searches YouTube for a title (or episode). Uses the cache unless `fresh` is set. */
+export async function findOnYouTube(mediaId: number, episodeId: number | null, fresh = false): Promise<FinderResult> {
+  await requireAdmin();
+  const quota = { used: await quotaUsed(), limit: DAILY_QUOTA };
+  const target = await finderTarget(mediaId, episodeId);
+  if (!target) return { candidates: [], quota, error: 'That title no longer exists.', approvedIds: [] };
+  const approvedIds = target.media.sources
+    .filter((s) => s.provider === 'youtube')
+    .map((s) => youTubeId(s.streamUrl))
+    .filter((x): x is string => Boolean(x));
+
+  const cached = await prisma.youTubeSearch.findFirst({ where: { mediaId, episodeId } });
+  const fresh14 = cached && Date.now() - cached.createdAt.getTime() < CACHE_DAYS * 864e5;
+  if (cached && fresh14 && !fresh) {
+    const all = cached.results as unknown as Candidate[];
+    return {
+      query: cached.query,
+      candidates: applyChannelLists(all, await channelLists()).filter((c) => !cached.dismissed.includes(c.videoId)),
+      cachedAt: cached.createdAt.toISOString(),
+      fromCache: true,
+      quota,
+      approvedIds,
+    };
+  }
+  if (!process.env.YOUTUBE_API_KEY) return { candidates: [], quota, error: 'Add YOUTUBE_API_KEY to the environment first.', approvedIds };
+
+  try {
+    const { media, episode } = target;
+    const { query, candidates } = await searchYouTube({
+      title: media.title,
+      year: media.releaseYear,
+      runtime: episode?.runtime ?? (media.type === 'MOVIE' ? media.runtime : null),
+      episode: episode ? { season: episode.seasonNumber, episode: episode.episodeNumber, title: episode.title } : undefined,
+    });
+    const dismissed = cached?.dismissed ?? [];
+    const data = { query, results: candidates as unknown as object, createdAt: new Date() };
+    if (cached) await prisma.youTubeSearch.update({ where: { id: cached.id }, data });
+    else await prisma.youTubeSearch.create({ data: { ...data, mediaId, episodeId } });
+    await logActivity('Searched YouTube', `${media.title}${episode ? ` S${episode.seasonNumber}E${episode.episodeNumber}` : ''}: ${candidates.length} results`);
+    return {
+      query,
+      candidates: applyChannelLists(candidates, await channelLists()).filter((c) => !dismissed.includes(c.videoId)),
+      cachedAt: new Date().toISOString(),
+      quota: { used: await quotaUsed(), limit: DAILY_QUOTA },
+      approvedIds,
+    };
+  } catch (e) {
+    return { candidates: [], quota: { used: await quotaUsed(), limit: DAILY_QUOTA }, error: (e as Error).message, approvedIds };
+  }
+}
+
+/** Adds an approved official upload as a YouTube server. */
+export async function approveYouTube(mediaId: number, episodeId: number | null, videoId: string, channelTitle: string, channelId: string): Promise<FormState> {
+  await requireAdmin();
+  if (!/^[\w-]{11}$/.test(videoId)) return fail('That isn’t a YouTube video id.');
+  const media = await prisma.media.findUnique({ where: { id: mediaId }, select: { title: true, type: true } });
+  if (!media) return fail('That title no longer exists.');
+  if (media.type === 'SERIES' && !episodeId) return fail('Pick an episode first.');
+  const url = `https://www.youtube.com/watch?v=${videoId}`;
+  const exists = await prisma.mediaSource.findFirst({ where: { mediaId, episodeId, streamUrl: url } });
+  if (exists) return fail('This video is already a server for it.');
+  const count = await prisma.mediaSource.count({ where: { mediaId, episodeId } });
+  const created = await prisma.mediaSource.create({
+    data: {
+      mediaId,
+      episodeId,
+      provider: 'youtube',
+      server: `YouTube: ${channelTitle}`.slice(0, 40),
+      priority: count,
+      quality: 'FHD_1080P',
+      streamUrl: url,
+      license: `Official upload by ${channelTitle}`.slice(0, 80),
+    },
+  });
+  // Approving says this channel is official, so its uploads rank first from now on.
+  if (/^[\w-]{10,40}$/.test(channelId)) await markChannel('trusted', channelId, channelTitle);
+  const h = await checkSource(created.id);
+  await logActivity('Approved YouTube upload', `${media.title}: ${channelTitle} (${videoId})`);
+  refresh();
+  return h?.ok ? done(`Added as a server. ${media.title} can now be played.`) : fail(`Added, but YouTube says: ${h?.error}.`);
+}
+
+/** Hides a result so it isn't suggested again for this title. */
+export async function dismissYouTube(mediaId: number, episodeId: number | null, videoId: string) {
+  await requireAdmin();
+  const row = await prisma.youTubeSearch.findFirst({ where: { mediaId, episodeId } });
+  if (row && !row.dismissed.includes(videoId)) {
+    await prisma.youTubeSearch.update({ where: { id: row.id }, data: { dismissed: [...row.dismissed, videoId] } });
+  }
+}
+/** Hides every upload from a channel (e.g. an unofficial re-upload channel), for all titles. */
+export async function blockChannel(channelId: string, channelTitle: string) {
+  await requireAdmin();
+  if (!/^[\w-]{10,40}$/.test(channelId)) return;
+  await markChannel('blocked', channelId, channelTitle);
+  await logActivity('Blocked YouTube channel', channelTitle);
 }
