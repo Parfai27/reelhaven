@@ -4,10 +4,11 @@ import { Row } from '@/components/Row';
 import { MediaCard } from '@/components/MediaCard';
 import { ContinueWatchingRow } from '@/components/ContinueWatchingRow';
 import { NewEpisodesRow } from '@/components/NewEpisodesRow';
+import { TrailersRow } from '@/components/TrailersRow';
 import { getHome } from '@/lib/queries';
 
 export default async function HomePage() {
-  const { featured, trendingMovies, trendingSeries, anime, cartoons, inCinemas, comingSoon, latest, genreRows } = await getHome();
+  const { featured, trendingMovies, trendingSeries, anime, cartoons, inCinemas, comingSoon, latest, genreRows, trailers } = await getHome();
 
   if (featured.length === 0 && trendingMovies.length === 0 && trendingSeries.length === 0) {
     return (
@@ -35,6 +36,8 @@ export default async function HomePage() {
         <Row title="Trending series" href="/browse?type=SERIES">
           {trendingSeries.map((m) => <MediaCard key={m.id} media={m} />)}
         </Row>
+
+        <TrailersRow items={trailers} />
 
         <Row title="Trending movies" href="/browse?type=MOVIE">
           {trendingMovies.map((m) => <MediaCard key={m.id} media={m} />)}

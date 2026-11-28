@@ -27,9 +27,11 @@ export function MediaCard({ media, priority }: { media: CardMedia; priority?: bo
         />
 
         <div className="pointer-events-none absolute left-2 top-2 flex flex-wrap gap-1">
-          {media.playable && (
-            <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-[11px] font-bold text-white">Free</span>
-          )}
+          {media.playable ? (
+            <span className="rounded bg-accent px-1.5 py-0.5 text-[11px] font-bold text-accent-ink">Play</span>
+          ) : media.freeOn ? (
+            <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-[11px] font-bold text-white">Free on {media.freeOn}</span>
+          ) : null}
           {media.newEpisodes > 0 && (
             <span className="rounded bg-accent px-1.5 py-0.5 text-[11px] font-semibold text-accent-ink">
               {media.newEpisodes} new
@@ -53,12 +55,16 @@ export function MediaCard({ media, priority }: { media: CardMedia; priority?: bo
         </h3>
         <p className="mt-0.5 flex items-center gap-2 text-xs text-muted">
           <span>{meta.join(', ')}</span>
-          {media.rating > 0 && (
+          {media.imdbScore ? (
+            <span className="rounded bg-[#f5c518] px-1 text-[10px] font-extrabold leading-4 text-black" title="IMDb rating">
+              IMDb {media.imdbScore.toFixed(1)}
+            </span>
+          ) : media.rating > 0 ? (
             <span className="inline-flex items-center gap-0.5 text-star">
               <Star className="h-3 w-3 fill-current" />
               {media.rating.toFixed(1)}
             </span>
-          )}
+          ) : null}
         </p>
       </Link>
     </article>

@@ -6,6 +6,7 @@
  * Used by `npm run sync` and by the daily /api/cron/sync route.
  */
 import { Prisma, type PrismaClient } from '../generated/prisma/client';
+import { enrichCatalog, type EnrichResult } from './enrich';
 
 const BASE = process.env.TMDB_BASE_URL ?? 'https://api.themoviedb.org/3';
 const IMG = process.env.TMDB_IMAGE_BASE ?? 'https://image.tmdb.org/t/p';
@@ -49,7 +50,7 @@ type MovieDetails = {
   id: number; title: string; tagline?: string; overview?: string; release_date?: string; runtime?: number | null;
   vote_average?: number; vote_count?: number; popularity?: number; poster_path?: string | null; backdrop_path?: string | null;
   status?: string; genres?: { name: string }[]; spoken_languages?: { english_name: string }[]; original_language?: string;
-  production_countries?: { name: string }[];
+  production_countries?: { name: string }[]; imdb_id?: string | null; external_ids?: { imdb_id?: string | null };
   videos?: { results: Video[] }; 'watch/providers'?: { results: Record<string, ProviderRegion> };
 };
 type TvDetails = Omit<MovieDetails, 'title' | 'release_date' | 'runtime'> & {
@@ -171,7 +172,7 @@ export async function loadSeason(prisma: PrismaClient, mediaId: number, tmdbId: 
   }  return eps.length;
 }
 
-export interface SyncResult { movies: number; series: number; episodes: number; removed: number; failed: string[]; seconds: number }
+export interface SyncResult { movies: number; series: number; episodes: number; removed: number; failed: string[]; seconds: number; extras?: EnrichResult }
 
 /** Titles an admin locked, and the hand-written open films, keep their text and artwork. */
 type Existing = { id: number; credit: string | null; locked: boolean } | null;
@@ -234,6 +235,7 @@ export async function upsertMovie(prisma: PrismaClient, id: number, opts: { tren
     country: d.production_countries?.[0]?.name ?? 'United States',
     genres: (d.genres ?? []).map((g) => g.name),
     status: d.status ?? null,
+    imdbId: d.imdb_id || null,
     providers: providers ?? undefined,
     providersLink: link,
     isTrending: Boolean(opts.trending),
@@ -270,7 +272,7 @@ export type SeriesResult = TitleResult;
 
 /** Creates or refreshes one series from TMDB, with the episodes of its current seasons. */
 export async function upsertSeries(prisma: PrismaClient, id: number, opts: { trending?: boolean } = {}): Promise<SeriesResult> {
-  const d = await tmdb<TvDetails>(`/tv/${id}`, { append_to_response: 'videos,watch/providers' });
+  const d = await tmdb<TvDetails>(`/tv/${id}`, { append_to_response: 'videos,watch/providers,external_ids' });
   const fits = (!d.type || ALLOWED_TV_TYPES.has(d.type)) && !(d.genres ?? []).some((g) => SKIP_TV_GENRE_NAMES.has(g.name));
   if (!fits) {
     const removed = await prisma.media.deleteMany({ where: { type: 'SERIES', tmdbId: id, credit: null, locked: false } });
@@ -293,6 +295,7 @@ export async function upsertSeries(prisma: PrismaClient, id: number, opts: { tre
     isComplete: d.status === 'Ended' || d.status === 'Canceled',
     nextAirDate: date(d.next_episode_to_air?.air_date),
     seasons: seasonsOf(d) as unknown as Prisma.InputJsonValue,
+    imdbId: d.external_ids?.imdb_id || null,
     syncedAt: new Date(),
   };
   const data = {
@@ -392,6 +395,12 @@ export async function runSync(prisma: PrismaClient, trigger: 'admin' | 'cron' | 
   const run = await prisma.syncRun.create({ data: { trigger } });
   try {
     const r = await syncCatalog(prisma, log);
+    // Ratings, official trailers and free sources for the most popular titles.
+    const extras = await enrichCatalog(prisma, log).catch((e) => {
+      log?.(`Extras skipped: ${(e as Error).message}`);
+      return null;
+    });
+    if (extras) r.extras = extras;
     await prisma.syncRun.update({
       where: { id: run.id },
       data: {

@@ -22,6 +22,7 @@ import {
   verifyPassword,
 } from '@/lib/admin/auth';
 import { checkMany, checkSource } from '@/lib/admin/health';
+import { enrichTitle } from '@/lib/enrich';
 import { DAILY_QUOTA, applyChannelLists, channelLists, markChannel, quotaUsed, searchYouTube, type Candidate } from '@/lib/admin/youtube-finder';
 import { movieExclusion, runSync, searchTmdb, seriesExclusion, upsertMovie, upsertSeries, type TmdbSearchResult } from '@/lib/tmdb-sync';
 
@@ -562,4 +563,16 @@ export async function blockChannel(channelId: string, channelTitle: string) {
   if (!/^[\w-]{10,40}$/.test(channelId)) return;
   await markChannel('blocked', channelId, channelTitle);
   await logActivity('Blocked YouTube channel', channelTitle);
+}
+/** Re-fetches ratings (OMDb), official videos (KinoCheck) and free sources (Watchmode) for one title. */
+export async function refreshExtras(id: number): Promise<FormState> {
+  await requireAdmin();
+  const r = await enrichTitle(prisma, id).catch((e: Error) => ({ error: e.message }));
+  if (!r) return fail('That title no longer exists.');
+  if ('error' in r) return fail(r.error);
+  const m = await prisma.media.findUnique({ where: { id }, select: { title: true } });
+  await logActivity('Refreshed ratings, trailers and free sources', m?.title);
+  refresh();
+  const missing = [!process.env.OMDB_API_KEY && 'OMDB_API_KEY', !process.env.WATCHMODE_API_KEY && 'WATCHMODE_API_KEY'].filter(Boolean);
+  return done(missing.length ? `Updated. Add ${missing.join(' and ')} for ratings and free sources.` : 'Ratings, trailers and free sources updated.');
 }

@@ -3,6 +3,7 @@ import { connection } from 'next/server';
 import { prisma } from './prisma';
 import type { Prisma } from '@/generated/prisma/client';
 import type { CardMedia, EpisodeCard } from './types';
+import type { TitleVideo } from './enrich';
 
 const cardSelect = {
   id: true,
@@ -18,15 +19,21 @@ const cardSelect = {
   newEpisodes: true,
   isComplete: true,
   status: true,
+  ratings: true,
+  freeSources: true,
   sources: { select: { quality: true } },
 } satisfies Prisma.MediaSelect;
 
 type CardRow = Prisma.MediaGetPayload<{ select: typeof cardSelect }>;
 
 export function toCard(m: CardRow): CardMedia {
-  const { sources, ...rest } = m;
+  const { sources, ratings, freeSources, ...rest } = m;
+  const imdb = (ratings as { imdb?: { score: number } } | null)?.imdb?.score ?? null;
+  const free = Array.isArray(freeSources) ? (freeSources as { name: string }[])[0]?.name ?? null : null;
   return {
     ...rest,
+    imdbScore: imdb,
+    freeOn: free,
     has4k: sources.some((s) => s.quality === 'UHD_4K'),
     playable: sources.length > 0,
   };
@@ -99,7 +106,8 @@ export async function getHome() {
   );
 
   const featured = [...pinned, ...autoBanner.filter((m) => !pinned.some((p) => p.id === m.id))].slice(0, 8);
-  return { featured, trendingMovies, trendingSeries, anime, cartoons, inCinemas, comingSoon, latest, genreRows };
+  const trailers = await getLatestTrailers(16);
+  return { featured, trendingMovies, trendingSeries, anime, cartoons, inCinemas, comingSoon, latest, genreRows, trailers };
 }
 
 const episodeInclude = {
@@ -241,4 +249,24 @@ export async function getByIds(ids: number[]) {
   const items = await cards({ where: { id: { in: ids } } });
   // Keep the order the list was saved in.
   return ids.map((id) => items.find((m) => m.id === id)).filter((m): m is CardMedia => Boolean(m));
+}
+
+/** The newest official trailer of each title, newest first (from KinoCheck). */
+export async function getLatestTrailers(take = 16) {
+  await connection();
+  const rows = await prisma.media.findMany({
+    where: { videosAt: { not: null } },
+    orderBy: { popularity: 'desc' },
+    take: 200,
+    select: { slug: true, title: true, videos: true },
+  });
+  return rows
+    .map((r) => {
+      const vids = (Array.isArray(r.videos) ? r.videos : []) as unknown as TitleVideo[];
+      const v = vids.filter((x) => x.category === 'Trailer' || x.category === 'Teaser').sort((a, b) => (b.published ?? '').localeCompare(a.published ?? ''))[0];
+      return v ? { slug: r.slug, title: r.title, video: v } : null;
+    })
+    .filter((x): x is { slug: string; title: string; video: TitleVideo } => x !== null)
+    .sort((a, b) => (b.video.published ?? '').localeCompare(a.video.published ?? ''))
+    .slice(0, take);
 }

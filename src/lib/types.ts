@@ -16,6 +16,10 @@ export interface CardMedia {
   has4k: boolean;
   playable: boolean;
   status: string | null;
+  /** IMDb score from OMDb, when known. */
+  imdbScore: number | null;
+  /** First free legal service (Watchmode), e.g. "Tubi". */
+  freeOn: string | null;
 }
 
 /** One episode with its show, for the Latest and Schedule pages. */

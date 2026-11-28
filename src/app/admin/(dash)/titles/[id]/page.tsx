@@ -7,7 +7,7 @@ import { prisma } from '@/lib/prisma';
 import { Badge, Card, PageHeader, ago } from '../../../_components/ui';
 import { ActionButton } from '../../../_components/client';
 import { btn } from '../../../_components/styles';
-import { deleteTitle, refreshFromTmdb } from '../../../actions';
+import { deleteTitle, refreshExtras, refreshFromTmdb } from '../../../actions';
 import { TitleForm } from '../TitleForm';
 import { StreamsManager } from './StreamsManager';
 import { TitleYouTube } from './TitleYouTube';
@@ -65,6 +65,9 @@ export default async function EditTitlePage({ params, searchParams }: Props) {
             <a href={`/title/${media.slug}`} target="_blank" rel="noreferrer" className={btn('ghost')}>
               <ExternalLink className="h-4 w-4" /> View on site
             </a>
+            {media.tmdbId && (
+              <ActionButton action={refreshExtras.bind(null, media.id)}>Refresh ratings and trailers</ActionButton>
+            )}
             {media.tmdbId && (
               <ActionButton
                 action={refreshFromTmdb.bind(null, media.id)}

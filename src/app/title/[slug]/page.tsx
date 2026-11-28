@@ -1,6 +1,5 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { Star } from 'lucide-react';
 import { getSimilar, getTitle } from '@/lib/queries';
 import { QUALITY_LABEL, countdown, episodeCode, runtimeLabel, shortDate, statusLabel } from '@/lib/format';
 import { FollowButton } from '@/components/FollowButton';
@@ -11,6 +10,10 @@ import { SaveButton } from '@/components/SaveButton';
 import { Trailer } from '@/components/Trailer';
 import { EpisodeList } from '@/components/EpisodeList';
 import { Row } from '@/components/Row';
+import { Ratings } from '@/components/Ratings';
+import { VideoGallery } from '@/components/VideoGallery';
+import { WatchFree } from '@/components/WatchFree';
+import type { TitleVideo } from '@/lib/enrich';
 import { MediaCard } from '@/components/MediaCard';
 
 type Props = { params: Promise<{ slug: string }> };
@@ -52,6 +55,10 @@ export default async function TitlePage({ params }: Props) {
           : null,
     },
     { label: 'Runtime', value: isSeries ? (media.runtime ? `About ${media.runtime} min an episode` : null) : runtimeLabel(media.runtime) },
+    { label: 'Age rating', value: media.rated },
+    { label: 'Director', value: media.director },
+    { label: 'Starring', value: media.cast.length ? media.cast.join(', ') : null },
+    { label: 'Awards', value: media.awards },
     { label: 'Language', value: media.language },
     { label: 'Country', value: media.country },
     { label: 'Picture', value: qualities.join(', ') || null },
@@ -96,11 +103,16 @@ export default async function TitlePage({ params }: Props) {
               {isSeries && <FollowButton id={media.id} title={media.title} />}
               <SaveButton id={media.id} title={media.title} variant="button" />
               {media.trailerKey && <Trailer youtubeKey={media.trailerKey} title={media.title} />}
-              {media.rating > 0 && (
-                <span className="inline-flex items-center gap-1 text-sm font-semibold text-star">
-                  <Star className="h-4 w-4 fill-current" /> {media.rating.toFixed(1)}
-                </span>
-              )}
+            </div>
+
+            {!playable && (
+              <div className="mt-4">
+                <WatchFree sources={media.freeSources} compact />
+              </div>
+            )}
+
+            <div className="mt-5">
+              <Ratings ratings={media.ratings} tmdbScore={media.rating} />
             </div>
           </div>
         </div>
@@ -115,6 +127,16 @@ export default async function TitlePage({ params }: Props) {
               {media.credit && <p className="mt-4 text-sm text-muted">{media.credit}</p>}
             </section>
           )}
+
+          {!playable && Array.isArray(media.freeSources) && media.freeSources.length > 0 && (
+            <section aria-labelledby="free" className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-5">
+              <h2 id="free" className="font-display text-xl font-bold tracking-tight">Watch it free</h2>
+              <p className="mb-4 mt-1 text-sm text-muted">Free with ads on a legal streaming service.</p>
+              <WatchFree sources={media.freeSources} />
+            </section>
+          )}
+
+          <VideoGallery videos={(Array.isArray(media.videos) ? media.videos : []) as unknown as TitleVideo[]} />
 
           {isSeries && (media.episodes.length > 0 || Array.isArray(media.seasons)) && (
             <EpisodeList

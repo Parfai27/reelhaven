@@ -6,6 +6,7 @@ import { getSimilar, getTitle } from '@/lib/queries';
 import { episodeCode, runtimeLabel, shortDate } from '@/lib/format';
 import type { SeasonInfo } from '@/lib/tmdb-sync';
 import { WatchView } from '@/components/WatchView';
+import { WatchFree } from '@/components/WatchFree';
 import { SaveButton } from '@/components/SaveButton';
 import { FollowButton } from '@/components/FollowButton';
 import { EpisodeList } from '@/components/EpisodeList';
@@ -91,6 +92,8 @@ export default async function WatchPage({ params, searchParams }: Props) {
             next={nextEp ? { season: nextEp.seasonNumber, episode: nextEp.episodeNumber, title: nextEp.title } : null}
             sources={sources}
           />
+
+          {sources.length === 0 && <WatchFree sources={media.freeSources} />}
 
           <section aria-labelledby="now-playing" className="max-w-[72ch]">
             <p className="text-sm font-medium text-ink-soft">{meta.join('  ·  ')}</p>

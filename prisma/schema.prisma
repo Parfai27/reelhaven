@@ -54,6 +54,21 @@ model Media {
   providersLink String?
   /// Every season of a series: [{ number, name, episodeCount, airDate, posterUrl }].
   seasons     Json?
+  /// IMDb id (from TMDB), used by OMDb.
+  imdbId      String?
+  /// OMDb: { imdb: { score, votes }, rottenTomatoes, metacritic }
+  ratings     Json?
+  rated       String?
+  director    String?
+  cast        String[]  @default([])
+  awards      String?
+  omdbAt      DateTime?
+  /// KinoCheck official videos: [{ youtubeId, title, category, language, published, thumbnail }]
+  videos      Json?
+  videosAt    DateTime?
+  /// Watchmode: free, legal places to watch, [{ name, url, type }] for WATCH_REGION
+  freeSources Json?
+  freeAt      DateTime?
   syncedAt    DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
