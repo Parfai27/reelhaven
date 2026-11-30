@@ -3,7 +3,6 @@ import { connection } from 'next/server';
 import { prisma } from './prisma';
 import type { Prisma } from '@/generated/prisma/client';
 import type { CardMedia, EpisodeCard } from './types';
-import type { TitleVideo } from './enrich';
 
 const cardSelect = {
   id: true,
@@ -106,8 +105,7 @@ export async function getHome() {
   );
 
   const featured = [...pinned, ...autoBanner.filter((m) => !pinned.some((p) => p.id === m.id))].slice(0, 8);
-  const trailers = await getLatestTrailers(16);
-  return { featured, trendingMovies, trendingSeries, anime, cartoons, inCinemas, comingSoon, latest, genreRows, trailers };
+  return { featured, trendingMovies, trendingSeries, anime, cartoons, inCinemas, comingSoon, latest, genreRows };
 }
 
 const episodeInclude = {
@@ -251,22 +249,3 @@ export async function getByIds(ids: number[]) {
   return ids.map((id) => items.find((m) => m.id === id)).filter((m): m is CardMedia => Boolean(m));
 }
 
-/** The newest official trailer of each title, newest first (from KinoCheck). */
-export async function getLatestTrailers(take = 16) {
-  await connection();
-  const rows = await prisma.media.findMany({
-    where: { videosAt: { not: null } },
-    orderBy: { popularity: 'desc' },
-    take: 200,
-    select: { slug: true, title: true, videos: true },
-  });
-  return rows
-    .map((r) => {
-      const vids = (Array.isArray(r.videos) ? r.videos : []) as unknown as TitleVideo[];
-      const v = vids.filter((x) => x.category === 'Trailer' || x.category === 'Teaser').sort((a, b) => (b.published ?? '').localeCompare(a.published ?? ''))[0];
-      return v ? { slug: r.slug, title: r.title, video: v } : null;
-    })
-    .filter((x): x is { slug: string; title: string; video: TitleVideo } => x !== null)
-    .sort((a, b) => (b.video.published ?? '').localeCompare(a.video.published ?? ''))
-    .slice(0, take);
-}

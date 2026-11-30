@@ -11,9 +11,7 @@ import { Trailer } from '@/components/Trailer';
 import { EpisodeList } from '@/components/EpisodeList';
 import { Row } from '@/components/Row';
 import { Ratings } from '@/components/Ratings';
-import { VideoGallery } from '@/components/VideoGallery';
 import { WatchFree } from '@/components/WatchFree';
-import type { TitleVideo } from '@/lib/enrich';
 import { MediaCard } from '@/components/MediaCard';
 
 type Props = { params: Promise<{ slug: string }> };
@@ -135,8 +133,6 @@ export default async function TitlePage({ params }: Props) {
               <WatchFree sources={media.freeSources} />
             </section>
           )}
-
-          <VideoGallery videos={(Array.isArray(media.videos) ? media.videos : []) as unknown as TitleVideo[]} />
 
           {isSeries && (media.episodes.length > 0 || Array.isArray(media.seasons)) && (
             <EpisodeList
