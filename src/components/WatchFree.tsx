@@ -21,7 +21,13 @@ export function WatchFree({ sources, compact = false }: { sources: unknown; comp
           </a>
         ))}
       </div>
-      {!compact && <p className="text-xs text-muted">Free with ads, legally, on their site. Availability from Watchmode.</p>}
+      <p className={compact ? 'basis-full text-xs text-muted' : 'text-xs text-muted'}>
+        {!compact && 'Free with ads, legally, on their site. '}Availability from{' '}
+        <a href="https://www.watchmode.com" target="_blank" rel="noopener noreferrer" className="underline hover:text-ink">
+          Watchmode
+        </a>
+        .
+      </p>
     </div>
   );
 }
